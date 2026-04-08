@@ -1,0 +1,547 @@
+// ==UserScript==
+// @name         Temu 商品素材图上传
+// @namespace    http://tampermonkey.net/
+// @version      0.4.1
+// @description  上传商品素材图和外包装图片：输入货号，自动把该货号文件夹内全部图片上传到“商品素材图 -> 素材中心 -> 本地上传”，并把最后一张图上传到外包装图片。
+// @author       Assistant
+// @match        *://agentseller.temu.com/goods/edit*
+// @match        *://agentseller.temu.com/goods/add*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp']);
+    const ROOT_KEY = 'temu_material_root_dir_v1';
+    const ROOT_HINT = 'C:\\Users\\1\\Desktop\\新建文件夹 (2)\\NYZX包\\11111';
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
+
+    function isVisible(el) {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    }
+
+    function click(el) {
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const rect = el.getBoundingClientRect();
+        const shared = {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+        };
+        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((type) => {
+            el.dispatchEvent(type.startsWith('pointer')
+                ? new PointerEvent(type, { ...shared, pointerType: 'mouse' })
+                : new MouseEvent(type, shared));
+        });
+    }
+
+    function setFiles(input, files) {
+        const dt = new DataTransfer();
+        for (const file of files) dt.items.add(file);
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function compareFileNames(a, b) {
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    async function pickImagesFromDir(dirHandle) {
+        const files = [];
+        for await (const [name, handle] of dirHandle.entries()) {
+            if (handle.kind !== 'file') continue;
+            const dot = name.lastIndexOf('.');
+            const ext = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+            if (!IMAGE_EXTS.has(ext)) continue;
+            files.push(await handle.getFile());
+        }
+        files.sort(compareFileNames);
+        return files;
+    }
+
+    async function openDb() {
+        return await new Promise((resolve, reject) => {
+            const req = indexedDB.open('temu-material-root-db', 1);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('kv');
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function saveRootHandle(handle) {
+        try {
+            const db = await openDb();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put(handle, ROOT_KEY);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+        } catch (e) {
+            console.warn('[Temu素材图] 保存根目录句柄失败', e);
+        }
+    }
+
+    async function loadRootHandle() {
+        try {
+            const db = await openDb();
+            const handle = await new Promise((resolve, reject) => {
+                const tx = db.transaction('kv', 'readonly');
+                const req = tx.objectStore('kv').get(ROOT_KEY);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            if (!handle) return null;
+            if (handle.queryPermission && (await handle.queryPermission({ mode: 'read' })) !== 'granted') {
+                return null;
+            }
+            return handle;
+        } catch {
+            return null;
+        }
+    }
+
+    async function ensureRootHandle() {
+        const stored = await loadRootHandle();
+        if (stored) return stored;
+        const handle = await window.showDirectoryPicker({ mode: 'read', startIn: 'documents' });
+        await saveRootHandle(handle);
+        return handle;
+    }
+
+    async function getSkuImages(sku) {
+        if (!sku) throw new Error('请输入货号');
+        const rootHandle = await ensureRootHandle();
+        const skuDir = await rootHandle.getDirectoryHandle(sku, { create: false });
+        const images = await pickImagesFromDir(skuDir);
+        if (!images.length) throw new Error(`货号文件夹里没有图片：${sku}`);
+        return images;
+    }
+
+    function findFormItem(labelText) {
+        return [...document.querySelectorAll('[class*="Form_itemLabelContent"]')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t === labelText || t.startsWith(labelText);
+            })?.closest('[class*="Form_item_"]') || null;
+    }
+
+    function findMaterialItem() {
+        const exact = findFormItem('商品素材图');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes('商品素材图') && (t.includes('素材中心') || t.includes('上传列表') || t.includes('本地上传'));
+            }) || null;
+    }
+
+    function findCarouselItem() {
+        const exact = findFormItem('商品轮播图');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => clean(el.innerText).includes('商品轮播图')) || null;
+    }
+
+    function findOuterPackagingItem() {
+        const exact = findFormItem('商品包装信息');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes('外包装图片') && t.includes('批量上传');
+            }) || null;
+    }
+
+    function findPreviewItem() {
+        const exact = document.querySelector('[id$=".previewImgsI18n.common"]');
+        if (exact) return exact;
+        const skuPreviewWrap = document.querySelector('div[class*="sku-preview-img_wrap"]');
+        if (skuPreviewWrap) return skuPreviewWrap.closest('[class*="Form_item_"], td, div') || skuPreviewWrap;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes('素材中心') && t.includes('AI 制图');
+            }) || null;
+    }
+
+    function findUploadTrigger(root) {
+        if (!root) return null;
+        return root.querySelector('.upload-trigger_wrapProduct__caAk7, .upload-trigger_wrap__kMsdx')
+            || [...root.querySelectorAll('button, div, span, label, a')].find((el) => {
+                if (!isVisible(el)) return false;
+                const t = clean(el.innerText);
+                return t.includes('素材中心');
+            })
+            || null;
+    }
+
+    function findClickableText(root, texts) {
+        if (!root) return null;
+        const terms = Array.isArray(texts) ? texts : [texts];
+        return [...root.querySelectorAll('button, div, span, label, a')]
+            .find((el) => {
+                if (!isVisible(el)) return false;
+                const t = clean(el.innerText);
+                return terms.some((term) => t === term || t.includes(term));
+            }) || null;
+    }
+
+    function findTopDialogWithText(text) {
+        const dialogs = [...document.querySelectorAll('div, section, form, article')].filter((el) => {
+            const t = clean(el.innerText);
+            return t.includes(text) && isVisible(el);
+        });
+        if (!dialogs.length) return null;
+        return dialogs.sort((a, b) => {
+            const ar = a.getBoundingClientRect();
+            const br = b.getBoundingClientRect();
+            return (br.width * br.height) - (ar.width * ar.height);
+        })[0];
+    }
+
+    async function waitFor(fn, timeoutMs = 10000, stepMs = 120) {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const result = fn();
+            if (result) return result;
+            await wait(stepMs);
+        }
+        return null;
+    }
+
+    async function ensureMaterialCenterDialog() {
+        const dialog = findTopDialogWithText('素材中心') || findTopDialogWithText('上传列表') || findTopDialogWithText('本地上传');
+        if (!dialog) throw new Error('未找到素材中心弹层');
+        return dialog;
+    }
+
+    async function openMaterialCenterFromGoodsMaterial() {
+        const item = findCarouselItem() || findMaterialItem();
+        if (!item) throw new Error('未找到商品轮播图区域');
+
+        const trigger = findUploadTrigger(item) || findClickableText(item, ['素材中心', '进入素材中心']);
+        if (!trigger) throw new Error('未找到商品轮播图入口');
+
+        click(trigger.closest('button') || trigger);
+        let dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), 4000);
+        if (!dialog) {
+            click(item);
+            await wait(120);
+            click(trigger.closest('button') || trigger);
+            dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), 8000);
+        }
+        if (!dialog) throw new Error('商品素材图素材中心没有打开');
+        return dialog;
+    }
+
+    async function handleUploadResultDialog() {
+        const listBtn = await waitFor(() => {
+            const candidates = [...document.querySelectorAll('button, div, span, label, a')];
+            return candidates.find((el) => isVisible(el) && clean(el.innerText) === '在列表中查看')
+                || candidates.find((el) => clean(el.innerText) === '在列表中查看')
+                || null;
+        }, 8000);
+        if (listBtn) {
+            click(listBtn.closest('button') || listBtn);
+            await wait(600);
+        }
+    }
+
+    async function clickConfirmInMaterialCenter() {
+        const confirm = [...document.querySelectorAll('button, [role="button"]')]
+            .filter((el) => isVisible(el))
+            .map((el) => ({ el, r: el.getBoundingClientRect(), text: clean(el.innerText || el.textContent || '') }))
+            .filter(({ text, r }) => text === '确认' && r.width > 60 && r.height > 24)
+            .sort((a, b) => b.r.top - a.r.top)
+            .at(0)?.el
+            || [...document.querySelectorAll('button, [role="button"]')]
+                .find((el) => {
+                    if (!isVisible(el)) return false;
+                    const t = clean(el.innerText || el.textContent || '');
+                    return t === '确认';
+                }) || null;
+
+        if (confirm) {
+            const target = confirm.closest('button') || confirm;
+            if (typeof target.click === 'function') target.click();
+            else click(target);
+            await wait(400);
+            await waitFor(() => !findTopDialogWithText('素材中心') && !findTopDialogWithText('上传列表'), 5000, 120);
+            return true;
+        }
+        return false;
+    }
+
+    function baseName(file) {
+        return file.name.replace(/\.[^.]+$/, '');
+    }
+
+    function findMaterialCardsInDialog(dialog) {
+        return [...dialog.querySelectorAll('div[class*="cardContainer"]')]
+            .filter(isVisible)
+            .map((card) => {
+                const text = clean(card.textContent);
+                const nameEl = [...card.querySelectorAll('div,span,a')].find((el) => {
+                    const t = clean(el.textContent);
+                    return t && !t.includes('裁剪') && !t.includes('美化') && !t.includes('翻译') && /^[A-Za-z0-9_-]+$/.test(t);
+                });
+                return {
+                    card,
+                    text,
+                    name: nameEl ? clean(nameEl.textContent) : ''
+                };
+            })
+            .filter((item) => item.name);
+    }
+
+    async function reorderMaterialCards(files) {
+        const dialog = findTopDialogWithText('上传列表') || await ensureMaterialCenterDialog();
+        const cards = findMaterialCardsInDialog(dialog);
+        if (!cards.length) return;
+
+        const targetNames = files.map(baseName);
+        const matchedCards = targetNames
+            .map((name) => cards.find((card) => card.name === name || card.text.includes(name)))
+            .filter(Boolean);
+
+        if (!matchedCards.length) return;
+
+        for (const item of matchedCards) {
+            if (item.card.className.includes('checked')) {
+                click(item.card);
+                await wait(120);
+            }
+        }
+
+        for (const item of matchedCards) {
+            click(item.card);
+            await wait(150);
+        }
+    }
+
+    async function waitForMaterialUploadInput(timeoutMs = 10000) {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const input = [...document.querySelectorAll('input[type="file"]')].find((el) => {
+                const accept = (el.getAttribute('accept') || '').toLowerCase();
+                const parentText = clean(el.parentElement?.textContent || el.closest('div,section,article,form')?.textContent || '');
+                return parentText.includes('本地上传') && accept.includes('.png') && accept.includes('.jpg');
+            });
+            if (input) return input;
+            await wait(100);
+        }
+        return null;
+    }
+
+    async function waitForOuterPackagingUploadInput(timeoutMs = 10000) {
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const input = [...document.querySelectorAll('input[type="file"]')].find((el) => {
+                const accept = (el.getAttribute('accept') || '').toLowerCase();
+                const parentText = clean(el.parentElement?.textContent || el.closest('div,section,article,form')?.textContent || '');
+                return parentText.includes('批量上传') && accept.includes('.png') && accept.includes('.jpg');
+            });
+            if (input) return input;
+            await wait(100);
+        }
+        return null;
+    }
+
+    async function uploadCarouselImages(images) {
+        await openMaterialCenterFromGoodsMaterial();
+        const fileInput = await waitForMaterialUploadInput(10000);
+        if (!fileInput) throw new Error('未找到素材中心里的本地上传输入框');
+
+        setFiles(fileInput, images);
+        await wait(1400);
+        await handleUploadResultDialog();
+        await wait(850);
+        await reorderMaterialCards(images);
+        await wait(650);
+        await clickConfirmInMaterialCenter();
+    }
+
+    async function uploadOuterPackagingLastImage(images) {
+        const lastImage = images[images.length - 1];
+        const item = findOuterPackagingItem();
+        if (!item) throw new Error('未找到外包装图片区');
+
+        const trigger = findClickableText(item, ['批量上传']);
+        if (!trigger) throw new Error('未找到外包装图片上传按钮');
+
+        click(trigger.closest('button') || trigger);
+        const fileInput = await waitForOuterPackagingUploadInput(10000);
+        if (!fileInput) throw new Error('未找到外包装图片的本地上传输入框');
+
+        setFiles(fileInput, [lastImage]);
+        await wait(200);
+    }
+
+    async function uploadPreviewLastImage(images) {
+        const lastImage = images[images.length - 1];
+        const item = findPreviewItem();
+        if (!item) throw new Error('未找到预览图区域');
+
+        const trigger = findUploadTrigger(item) || findClickableText(item, ['素材中心', '预览图']);
+        if (!trigger) throw new Error('未找到预览图素材中心入口');
+
+        click(trigger.closest('button') || trigger);
+        const dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), 8000);
+        if (!dialog) throw new Error('预览图素材中心没有打开');
+
+        await wait(1200);
+
+        const fileInput = await waitForMaterialUploadInput(10000);
+        if (!fileInput) throw new Error('未找到预览图素材中心里的本地上传输入框');
+
+        setFiles(fileInput, [lastImage]);
+        await wait(1400);
+        await handleUploadResultDialog();
+        await wait(800);
+        await clickConfirmInMaterialCenter();
+    }
+
+    async function uploadMaterialAndOuterPackaging(sku) {
+        const images = await getSkuImages(sku);
+        await uploadCarouselImages(images);
+        await uploadOuterPackagingLastImage(images);
+        await wait(250);
+        await uploadPreviewLastImage(images);
+    }
+
+    function injectUI() {
+        if (document.getElementById('temu-material-only-panel')) return;
+
+        const style = document.createElement('style');
+        style.textContent = `
+            #temu-material-only-panel {
+                position: fixed;
+                left: 16px;
+                top: 16px;
+                transform: translateY(80%);
+                z-index: 100000;
+                width: 288px;
+                padding: 8px 10px 10px;
+                background: rgba(255,255,255,.97);
+                border: 1px solid rgba(0,0,0,.12);
+                border-radius: 12px;
+                box-shadow: 0 8px 22px rgba(0,0,0,.15);
+                font: 12px/1.3 sans-serif;
+                color: #222;
+                user-select: none;
+            }
+            #temu-material-only-panel .head {
+                height: 12px;
+                margin-bottom: 8px;
+                border-radius: 999px;
+                background: linear-gradient(90deg, rgba(11,87,208,.85), rgba(11,87,208,.45));
+                cursor: move;
+            }
+            #temu-material-only-panel .row {
+                display: flex;
+                gap: 6px;
+                align-items: center;
+                margin-bottom: 8px;
+            }
+            #temu-material-only-panel input {
+                flex: 1;
+                min-width: 0;
+                height: 26px;
+                padding: 0 8px;
+                border: 1px solid rgba(0,0,0,.18);
+                border-radius: 8px;
+                outline: none;
+                font: inherit;
+            }
+            #temu-material-only-panel button {
+                height: 28px;
+                padding: 0 10px;
+                border: 0;
+                border-radius: 8px;
+                background: #0b57d0;
+                color: #fff;
+                font: inherit;
+                cursor: pointer;
+                white-space: nowrap;
+            }
+            #temu-material-only-panel .status {
+                min-height: 16px;
+                color: #555;
+                word-break: break-all;
+            }
+            #temu-material-only-panel[data-running="true"] button {
+                opacity: .75;
+                cursor: wait;
+            }
+        `;
+        document.head.appendChild(style);
+
+        const panel = document.createElement('div');
+        panel.id = 'temu-material-only-panel';
+        panel.innerHTML = `
+            <div class="head" title="拖动"></div>
+            <div class="row">
+                <input id="temu-material-sku" type="text" placeholder="输入货号，如 NYZX0190">
+            </div>
+            <div class="row">
+                <button id="temu-material-run-btn" type="button" style="flex:1;">上传素材图</button>
+            </div>
+            <div class="status" id="temu-material-status">根目录已记忆：${ROOT_HINT}</div>
+        `;
+
+        const head = panel.querySelector('.head');
+        let drag = null;
+        head.addEventListener('mousedown', (e) => {
+            drag = { x: e.clientX, y: e.clientY, left: panel.offsetLeft, top: panel.offsetTop };
+            e.preventDefault();
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (!drag) return;
+            panel.style.left = `${drag.left + (e.clientX - drag.x)}px`;
+            panel.style.top = `${drag.top + (e.clientY - drag.y)}px`;
+        });
+        window.addEventListener('mouseup', () => { drag = null; });
+
+        const status = panel.querySelector('#temu-material-status');
+        const skuInput = panel.querySelector('#temu-material-sku');
+        const runBtn = panel.querySelector('#temu-material-run-btn');
+
+        runBtn.addEventListener('click', async () => {
+            if (panel.dataset.running === 'true') return;
+            panel.dataset.running = 'true';
+            const orig = runBtn.textContent;
+            try {
+                const sku = clean(skuInput.value);
+                if (!sku) throw new Error('请输入货号');
+                runBtn.textContent = '上传中...';
+                status.textContent = '开始上传商品素材图 / 外包装图片 / 预览图...';
+                await uploadMaterialAndOuterPackaging(sku);
+                status.textContent = '完成';
+            } catch (e) {
+                console.error('[Temu商品素材图]', e);
+                status.textContent = `失败：${e.message || e}`;
+            }
+            runBtn.textContent = orig;
+            panel.dataset.running = 'false';
+        });
+
+        document.body.appendChild(panel);
+    }
+
+    injectUI();
+    new MutationObserver(injectUI).observe(document.body, { childList: true, subtree: true });
+})();
