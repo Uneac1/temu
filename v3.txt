@@ -1,12 +1,15 @@
 // ==UserScript==
-// @name         Temu 商品v3.1
+// @name         Yv3.4自动
 // @namespace    http://tampermonkey.net/
-// @version      28.0.4
-// @description  一键成品面板：输入“型号 商品名称”后自动拆分填写；只保留一个按钮。
+// @version      28.1.48648666
+// @description  一键成品面板：输入“型号 商品名称”后自动拆分填写.
 // @author       Assistant
+// @match        *://agentseller.temu.com/goods/create*
 // @match        *://agentseller.temu.com/goods/edit*
-// @match        *://agentseller.temu.com/goods/add*
 // @grant        none
+// @license      y
+// @downloadURL https://update.greasyfork.org/scripts/573301/Yv33.user.js
+// @updateURL https://update.greasyfork.org/scripts/573301/Yv33.meta.js
 // ==/UserScript==
 
 (function () {
@@ -14,65 +17,420 @@
 
     /* ─── 配置区 ────────────────────────────────────────────────────── */
     const CONFIG = {
-        queue: [
-            ['主题', '无'],
-            ['衬里说明', '涤纶'],
-            ['商品产地', '中国大陆'],
-            ['图案', '伪装'],
-            ['材料', '涤纶'],
-            ['关闭', '拉链'],
-            ['包含的组件', '斜挎包'],
-            ['油边', '否'],
-            ['货源产地', '广州产区'],
-            ['护理说明', '手洗或干洗'],
-            ['颜色', '黑色'],
-            ['点缀功能', '无'],
-            ['特征', '可调节肩带'],
-            ['图案样式', '其他印花'],
-            ['印花类型', '定位印花'],
-            ['风格', '休闲'],
-            ['是否印花样板', '否']
+        // 1. 商品属性
+        queue: [ // 商品属性总配置：[字段名, 默认值]；留空会自动跳过
+            ['主题', '无'], ['材料', '涤纶'], ['商品产地', '中国大陆'],
+            ['图案', '伪装'], ['关闭', '拉链'], ['包含的组件', '斜挎包'],
+            ['衬里说明', '涤纶'], ['油边', '否'], ['货源产地', '广州产区'],
+            ['护理说明', '手洗或干洗'], ['颜色', '黑色'], ['点缀功能', '无'],
+            ['特征', '可调节肩带'], ['图案样式', '其他印花'], ['印花类型', '定位印花'],
+            ['风格', '休闲'], ['是否印花样板', '否'], ['品牌名', ''],
+            ['系列线', ''], ['边油', ''], ['供电方式', ''],
+            ['图案风格', ''], ['款式', ''], ['包袋大小', ''],
+            ['适用场景', ''], ['适用季节', ''], ['适用性别', ''],
+            ['是否可定制', ''], ['是否防水', ''], ['颜色分类', ''],
+            ['容量', ''], ['硬度', ''], ['开口方式', ''],
+            ['内部结构', ''], ['肩带样式', ''], ['箱包形状', ''],
+            ['货号属性', '']
         ],
-        province: '广东省',
+        categorySelection: { // 新建商品第一页的商品分类配置
+            keyword: '女士斜挎包', // 分类关键词；例如 女士斜挎包 / 女包套装
+            recommendedTexts: [ // 常用推荐真实可点击文本；按顺序优先匹配，留空则跳过
+                '服装、鞋靴和珠宝饰品>...>女士斜挎包',
+                '服装、鞋靴和珠宝饰品>...>女包套装',
+                '服装、鞋靴和珠宝饰品>...>女士单肩包',
+                '服装、鞋靴和珠宝饰品>...>女士托特包'
+            ],
+            nextButtonText: '下一步' // 分类页下一步按钮文案
+        },
+        // 2. 商品分类
+        province: '广东省', // 货源省份
 
-        parentSpec1: { typeValueId: 1001, specValue: '黑色' },
-        parentSpec2: { typeValueId: 45114199, specValue: 'NYZX' },
+        // 3. 商品规格
+        parentSpec1: { // 父规格1：既支持 specValue，也支持 specValues[]
+            typeValueId: 1001, // 规格类型ID
+            specValue: '黑色', // 单值模板
+            specValues: [] // 多值模板，例如 ['黄色', '白色']
+        },
+        parentSpec2: { // 父规格2：既支持 specValue，也支持 specValues[]
+            typeValueId: 45114199, // 规格类型ID
+            specValue: '', // 单值模板；为空时默认回退到输入框里的型号
+            specValues: [] // 多值模板，例如 ['套装A', '套装B', '套装C']
+        },
 
-        dimensions: [
-            { marker: '最长边', value: '31' },
-            { marker: '次长边', value: '18' },
-            { marker: '最短边', value: '1' },
-            { marker: 'g', value: '120' }
-        ],
-        sizeChart: [
+        // 4. 敏感属性与体积重量
+        sensitiveAttrValue: '否', // 敏感属性默认选项；留空则跳过
+        dimensions: { // 体积重量总配置：支持 default/byModel，也兼容旧 marker/value 数组
+            default: ['', '', '', ''], // 顺序：最长边 / 次长边 / 最短边 / 重量
+            byModel: {
+                // '套装A': ['32', '20', '3', '260'],
+            },
+            markers: ['最长边', '次长边', '最短边', 'g'] // 没有按型号行时的字段顺序
+        },
+        sizeChart: [ // 尺码表区间；留空项自动跳过
             { label: '长度', min: '29', max: '31' },
             { label: '宽度', min: '20', max: '22' },
             { label: '高度', min: '13', max: '15' }
         ],
-        sku: {
-            declarePrice: '31',
-            skuTypeId: 1,
-            currency: 'CNY',
-            suggestPrice: '199',
-            cargoNo: 'NYZX'
+        // 5. SKU 信息
+        sku: { // SKU 总配置：简单模板和多套装模板都放这里，不用的留空
+            declarePrice: '31', // 简单模板申报价格；留空则跳过
+            declarePriceByModel: {
+                // '套装A': '',
+            },
+            declarePriceCurrency: '', // 申报价格币种占位；当前脚本未用，留作总模板配置
+            skuTypeId: 1, // SKU 类型ID；留空则跳过
+            skuTypeLabel: '', // SKU 类型名称占位；当前脚本未用，留作总模板配置
+            skuClassLabel: '', // 多套装模板的 SKU分类，例如 混合套装；留空则跳过
+            singleItemCount: '', // 简单模板单品数量；留空则跳过
+            singleItemCountByModel: {
+                // '套装A': '',
+            },
+            packMode: '', // 包装模式，例如 不是独立包装；留空则跳过
+            currency: 'CNY', // 建议零售价币种；留空则跳过
+            suggestPrice: '199', // 建议零售价；留空则跳过
+            suggestPriceByModel: {
+                // '套装A': '',
+            },
+            packageItemCount: '', // 包装清单单项数量；留空则跳过
+            packageList: [], // 简单模板包装清单；单 SKU 或不分套装时可直接写 ['托特包', '帽子']
+            packageListByModel: {
+                // '套装A': [],
+            },
+            packageNameOptions: [], // 包装清单候选项占位；当前脚本未用，留作总模板配置
+            cargoNo: '', // 货号；为空时默认回退到输入型号
+            customsCode: '', // 海关编码占位；当前脚本未用，留作总模板配置
+            barcode: '', // 条码占位；当前脚本未用，留作总模板配置
+            remark: '' // SKU 备注占位；当前脚本未用，留作总模板配置
+        },
+        // 6. 图片上传规则
+        imageUpload: { // 图片上传总配置：单入口、多入口、颜色/型号都从这里配
+            carousel: {
+                mode: 'custom', // 轮播图排序模式：sequential=按原顺序；custom=按下面 customOrderTop10 自定义
+                customOrderTop10: [ // 自定义轮播图前10张顺序；写法示例：1st=第1张，6st=第6张，10st=第10张；留空跳过
+                    '6', // 图1
+                    '1', // 图2
+                    '3', // 图3
+                    '4', // 图4
+                    '2', // 图5
+                    '5', // 图6
+                    '7', // 图7
+                    '', // 图8
+                    '', // 图9
+                    '' // 图10
+                ]
+            },
+            preview: {
+                singleEntryImage: { mode: 'fromEnd', index: 1 }, // 单个预览图入口时用哪张：fromEnd=倒数，fromStart=正数；index 从 1 开始
+                multiEntryFallbackByOrder: [ // 多个入口但没有命中规则时，按行顺序兜底
+                    { mode: 'fromEnd', index: 1 },
+                    { mode: 'fromEnd', index: 2 },
+                    { mode: 'fromEnd', index: 3 }
+                ],
+                rules: [ // 多入口匹配规则：可按型号、颜色或任何行里能看到的文字匹配
+                    { matchTexts: ['套装A'], image: { mode: 'fromEnd', index: 1 } },
+                    { matchTexts: ['套装B'], image: { mode: 'fromEnd', index: 2 } },
+                    { matchTexts: ['套装C'], image: { mode: 'fromEnd', index: 3 } },
+                    { matchTexts: ['黑色'], image: { mode: 'fromEnd', index: 1 } },
+                    { matchTexts: ['白色'], image: { mode: 'fromEnd', index: 2 } },
+                    { matchTexts: ['红色'], image: { mode: 'fromEnd', index: 3 } },
+                    { matchTexts: [''], image: { mode: 'fromEnd', index: 1 } } // 留空规则自动跳过
+                ]
+            }
         }
     };
 
     const STATE = {
-        modelText: '',
-        productNameText: ''
+        modelText: '', // 输入框里拆出来的型号
+        productNameText: '' // 输入框里拆出来的商品名称
+    };
+
+    const EDITABLE_CONFIG = { // 统一可改配置区
+        // 1. 工作流与 Excel
+        FEATURES: { // 工作流总开关：true=开启，false=跳过
+            runMode: 'batch', // 'single'=单次模式；'batch'=批量模式
+            selectCategory: true, // 商品分类选择
+            randomWaitBeforeCategoryNext: true, // 分类选完后，点下一步前随机等待
+            uploadPrepare: true, // 预授权图片目录
+            fillAttributes: true, // 商品属性下拉
+            fillProvince: true, // 货源省份
+            fillParentSpecs: true, // 父规格
+            fillProductName: true, // 商品名称
+            waitSpecGeneration: true, // 等待规格生成
+            fillSizeChart: true, // 尺码表
+            fillDimensions: true, // 体积重量
+            fillSensitiveAttr: true, // 敏感属性
+            clickBatchFill: true, // 批量填写按钮
+            fillSkuBlock: true, // SKU 填写
+            complianceAgreement: true, // 勾选合规声明
+            extraSkuFill: true, // 附加 SKU 小脚本
+            imageUpload: true, // 图片上传脚本
+            randomWaitBeforeCreate: true, // 点创建前随机等待
+            clickCreate: true, // 点击创建
+            continueCreate: true // 点击继续新建商品
+        },
+
+        EXCEL_SOURCE: { // Excel 自动取数
+            enabled: true, // 是否启用从 Excel 自动读取输入源
+            fileName: '标题.xlsx', // 已授权目录中的 Excel 文件名
+            sheetName: '', // 留空=默认读取第一个工作表
+            column: 'A', // 读取列；当前每行内容格式：货号 + 空格 + 标题
+            startRow: 1, // 从第几行开始读取，1=第一行
+            autoUseNextRow: true, // 点击运行时自动读取下一行
+            skipHeader: false, // 第一行是否是表头
+            rememberProgress: true // 是否记住已读取到第几行
+        },
+
+        RUN_CONTROL: { // 执行控制
+            resumeOnReload: true, // 批量模式下页面刷新/跳转后自动继续
+            autoResumeDelayMs: 1200 // 页面重新加载后自动继续的等待
+        },
+
+        // 2. 主流程速度
+        FIELD_VERIFY_TIMING: { // 通用回读确认
+            retryMs: 220, // 输入/下拉未真正落值时的重试间隔
+            timeoutMs: 5000 // 输入/下拉确认超时
+        },
+        ATTRIBUTE_TIMING: { // 商品属性下拉速度
+            betweenValuesMs: 680, // 同一字段多值时，两次选择之间的等待
+            openDropdownMs: 0, // 点开下拉后的等待
+            typeValueMs: 0, // 往输入框写值后的等待
+            pickOptionDoneMs: 0 // 点中选项后的等待
+        },
+
+        IMAGE_TEXT: { // 图片脚本常用文案
+            materialCenterText: '素材中心',
+            enterMaterialCenterText: '进入素材中心',
+            uploadListText: '上传列表',
+            localUploadText: '本地上传',
+            batchUploadText: '批量上传',
+            previewImageText: '预览图',
+            listViewText: '在列表中查看',
+            confirmText: '确认'
+        },
+        T: { // 主流程时间常量（毫秒）
+            MICRO: 220, // 极短等待
+            SHORT: 320, // 短等待
+            MED: 620, // 中等待
+            SPEC: 2400 // 规格生成等待
+        },
+        CATEGORY_TIMING: { // 商品分类页等待
+            afterCategoryClickMs: 120, // 点完推荐分类后的极短缓冲
+            nextPagePollMs: 240, // 点下一步后轮询新页面的步长
+            nextPageStableMs: 800 // 新页面出现后额外稳定多久再继续
+        },
+        RANDOM_WAIT_TIMING: { // 随机等待配置（毫秒）
+            categoryNextMinMs: 800, // 分类选完后，点下一步前随机等待最小值
+            categoryNextMaxMs: 10000, // 分类选完后，点下一步前随机等待最大值
+            createMinMs: 1000, // 点创建前随机等待最小值
+            createMaxMs: 30000 // 点创建前随机等待最大值
+        },
+
+        // 3. 商品规格 / 敏感属性与体积重量 / SKU 信息
+        PARENT_SPEC_TIMING: { // 商品规格选择速度
+            typePickDoneMs: 200, // 选中父规格类型后的等待
+            valueFillDoneMs: 400, // 填完首个规格值后的等待
+            continueAddMs: 400, // 点击继续添加子规格后的等待
+            childValueFillDoneMs: 400, // 填完新增子规格值后的等待
+            generationWaitMs: 800, // 父规格填写后，等待规格识别/生成
+            verifyRetryMs: 400, // 规格值未真正写入时的重试间隔
+            verifyTimeoutMs: 5000, // 规格值写入确认超时
+            charTypeMs: 90, // 商品规格逐字输入间隔
+            activateTimeoutMs: 1500 // 商品规格输入框激活等待
+        },
+        SIZE_CHART_TIMING: { // 尺码表等待
+            openDialogMs: 120, // 打开尺码表弹层后的等待
+            checkboxMs: 120, // 勾选基础选项后的等待
+            rangeCheckboxMs: 120, // 勾选范围区间后的等待
+            inputMs: 120, // 每个尺码输入框填写后的等待
+            closeDialogMs: 400, // 确认后等待弹层关闭
+            pollMs: 60 // 尺码表内部轮询步长
+        },
+        SKU_TIMING: { // 规格 / 体积重量 / SKU / 包装清单等待
+            specPollMs: 120, // 子规格新增输入框轮询步长
+            dimensionRowMs: 120, // 体积重量逐行填写后的等待
+            dimensionFallbackMs: 120, // 体积重量兜底填写后的等待
+            packageAddMs: 120, // 点包装清单“添加”后的等待
+            packageConfirmMs: 120, // 包装清单选择后点确认的等待
+            packagePollMs: 120, // 包装清单新增项轮询步长
+            packageCountMs: 120, // 包装清单数量输入后的等待
+            rowDeclareMs: 120, // SKU行申报价填写后的等待
+            rowSkuClassMs: 120, // SKU分类选择后的等待
+            rowCountMs: 120, // 单品数量填写后的等待
+            rowPackModeMs: 120, // 包装模式选择后的等待
+            rowSuggestMs: 120, // 建议零售价填写后的等待
+            rowCurrencyMs: 120, // 建议零售价币种选择后的等待
+            cargoMs: 120, // 货号填写后的等待
+            sensitiveAfterMs: 120 // 敏感属性选择完成后的等待
+        },
+        IMAGE_TIMING: { // 图片脚本等待参数（毫秒）
+            listStableMs: 1000, // “在列表中查看”稳定出现多久后再点
+            previewStableMs: 2400, // 预览图比轮播图额外更稳的缓冲时间
+            pollStepMs: 160, // 轮询步长
+            stableStepMs: 180, // 稳定性检测步长
+            confirmStableMs: 420, // “确认”按钮稳定出现多久后再点
+            confirmPostMs: 420, // 点完“确认”后额外收尾等待
+            genericTimeoutMs: 10000, // 通用等待超时
+            dialogTimeoutMs: 8000, // 素材中心弹层等待超时
+            dialogOpenTimeoutMs: 4000, // 素材中心首次打开等待超时
+            dialogRetryTimeoutMs: 8000, // 素材中心重试打开等待超时
+            shortPollMs: 240, // 慢轮询步长
+            fastPollMs: 120, // 快轮询步长
+            listReadyTimeoutMs: 5000, // 上传列表就绪超时
+            outerUploadInputTimeoutMs: 1000, // 外包装上传输入框超时
+            retryOpenMs: 4200, // 素材中心首次没打开时的重试等待
+            cardToggleMs: 420, // 取消已选素材卡片后的等待
+            cardSelectMs: 240, // 重新选择素材卡片后的等待
+            uploadInputPollMs: 100 // 上传 input 轮询步长
+        },
+        SKU_FILL: { // 附加 SKU 自动填写脚本默认值
+            declaredPrice: '27', // 申报价格
+            retailPrice: '159', // 建议零售价
+            retailCurrency: 'CNY', // 建议零售价币种
+            skuClass: '单品', // SKU 分类
+            maxEdge: '31', // 最长边
+            midEdge: '18', // 次长边
+            minEdge: '1', // 最短边
+            weight: '120' // 重量
+        },
+
+        SKU_FILL_TIMING: { // 附加 SKU 小脚本等待
+            selectOpenMs: 120, // 下拉选择器展开后的等待
+            selectDoneMs: 120, // 选中下拉项后的等待
+            sensitiveSwitchMs: 120 // 小脚本里敏感属性开关切换后的等待
+        },
+
+        // 4. 图片上传与面板
+        UI: { // 悬浮面板 UI 尺寸
+            panelLeft: 10, // 面板距左侧
+            panelTop: 10, // 面板距顶部
+            panelWidth: 88, // 面板宽度
+            panelPadding: '8px 8px 9px', // 面板内边距
+            dragbarWidth: 30, // 拖拽条宽度
+            dragbarHeight: 4, // 拖拽条高度
+            inputHeight: 25, // 输入框高度
+            inputPadding: '5px 8px', // 输入框内边距
+            buttonPadding: '8px 8px', // 按钮内边距
+            borderRadius: 15, // 面板圆角
+            controlRadius: 8 // 输入框/按钮圆角
+        }
     };
 
     /* ─── 时间常量 ──────────────────────────────────────────────────── */
-    const T = {
-        MICRO: 80,
-        SHORT: 150,
-        MED: 300,
-        SPEC: 1800
-    };
+    const T = { ...(EDITABLE_CONFIG.T || {}) };
+    const FEATURES = { ...(EDITABLE_CONFIG.FEATURES || {}) };
+    const ATTRIBUTE_TIMING = { ...(EDITABLE_CONFIG.ATTRIBUTE_TIMING || {}) };
+    const EXCEL_SOURCE = { ...(EDITABLE_CONFIG.EXCEL_SOURCE || {}) };
+    const RUN_CONTROL = { ...(EDITABLE_CONFIG.RUN_CONTROL || {}) };
+    const IMAGE_TEXT = { ...(EDITABLE_CONFIG.IMAGE_TEXT || {}) };
+    const CATEGORY_TIMING = { ...(EDITABLE_CONFIG.CATEGORY_TIMING || {}) };
+    const RANDOM_WAIT_TIMING = { ...(EDITABLE_CONFIG.RANDOM_WAIT_TIMING || {}) };
+    const FIELD_VERIFY_TIMING = { ...(EDITABLE_CONFIG.FIELD_VERIFY_TIMING || {}) };
+    const PARENT_SPEC_TIMING = { ...(EDITABLE_CONFIG.PARENT_SPEC_TIMING || {}) };
+    const SIZE_CHART_TIMING = { ...(EDITABLE_CONFIG.SIZE_CHART_TIMING || {}) };
+    const SKU_TIMING = { ...(EDITABLE_CONFIG.SKU_TIMING || {}) };
 
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
+
+    function isBlankValue(value) {
+        if (value == null) return true;
+        if (typeof value === 'string') return clean(value) === '';
+        if (Array.isArray(value)) return value.length === 0 || value.every(isBlankValue);
+        return false;
+    }
+
+    function isFeatureOn(key) {
+        return FEATURES[key] !== false;
+    }
+
+    function randomIntBetween(min, max) {
+        const safeMin = Math.max(0, Number(min) || 0);
+        const safeMax = Math.max(safeMin, Number(max) || safeMin);
+        return Math.floor(Math.random() * (safeMax - safeMin + 1)) + safeMin;
+    }
+
+    async function waitRandomBetween(min, max) {
+        const ms = randomIntBetween(min, max);
+        await wait(ms);
+        return ms;
+    }
+
+    function activeItems(list) {
+        return (Array.isArray(list) ? list : []).filter((item) => {
+            if (!item || typeof item !== 'object') return false;
+            return Object.values(item).some((v) => !isBlankValue(v));
+        });
+    }
+
+    function normalizeSpecValues(specConfig, fallbackValue = '') {
+        if (!specConfig || isBlankValue(specConfig.typeValueId)) return [];
+        const values = [];
+        if (Array.isArray(specConfig.specValues)) {
+            values.push(...specConfig.specValues.filter((v) => !isBlankValue(v)).map((v) => clean(v)));
+        }
+        if (values.length) return values;
+        if (!isBlankValue(specConfig.specValue)) return [clean(specConfig.specValue)];
+        if (!isBlankValue(fallbackValue)) return [clean(fallbackValue)];
+        return [];
+    }
+
+    function getParentSpecTypeIds() {
+        return [CONFIG.parentSpec1?.typeValueId, CONFIG.parentSpec2?.typeValueId]
+            .filter((v) => !isBlankValue(v))
+            .map((v) => String(v));
+    }
+
+    function getParentSpec2ModelNames() {
+        const values = normalizeSpecValues(CONFIG.parentSpec2, STATE.modelText);
+        return values.length ? values : (isBlankValue(STATE.modelText) ? [] : [clean(STATE.modelText)]);
+    }
+
+    function getDimensionConfig() {
+        return CONFIG.dimensions || {};
+    }
+
+    function getDimensionDefaultValues() {
+        const dimensions = getDimensionConfig();
+        if (Array.isArray(dimensions)) {
+            const ordered = ['最长边', '次长边', '最短边', 'g'].map((marker) =>
+                dimensions.find((item) => clean(item?.marker) === marker)?.value || ''
+            );
+            return ordered;
+        }
+        return Array.isArray(dimensions.default) ? dimensions.default : [];
+    }
+
+    function getDimensionValuesByModel(modelName = '') {
+        const dimensions = getDimensionConfig();
+        if (Array.isArray(dimensions)) {
+            return getDimensionDefaultValues();
+        }
+        const direct = dimensions.byModel?.[modelName];
+        if (Array.isArray(direct) && direct.some((v) => !isBlankValue(v))) return direct;
+        return getDimensionDefaultValues();
+    }
+
+    function hasAdvancedSkuConfig() {
+        const sku = CONFIG.sku || {};
+        return !isBlankValue(sku.skuClassLabel)
+            || Object.keys(sku.declarePriceByModel || {}).length > 0
+            || Object.keys(sku.singleItemCountByModel || {}).length > 0
+            || Object.keys(sku.packageListByModel || {}).length > 0
+            || Object.keys(sku.suggestPriceByModel || {}).length > 0
+            || !isBlankValue(sku.packMode);
+    }
+
+    function getEditableConfig() {
+        return EDITABLE_CONFIG;
+    }
+
+    function getUiConfig() {
+        return EDITABLE_CONFIG.UI || {};
+    }
+
+    window.__TEMU_GET_UNIFIED_CONFIG__ = getEditableConfig;
+    window.__TEMU_GET_MAIN_SCRIPT_CONFIG__ = () => CONFIG;
 
     function parseInputLine(raw) {
         const text = String(raw || '').replace(/\u00A0/g, ' ').trim();
@@ -89,6 +447,123 @@
         };
     }
 
+    async function hydrateSourceInputFromExcel() {
+        if (EXCEL_SOURCE.enabled === false) return false;
+        if (typeof window.__TEMU_EXCEL_PICK_NEXT__ !== 'function') return false;
+        const input = document.getElementById('temu-onekey-source');
+        if (!input) return false;
+        if (EXCEL_SOURCE.autoUseNextRow === false && clean(input.value)) return false;
+        const nextText = await window.__TEMU_EXCEL_PICK_NEXT__();
+        if (!clean(nextText)) return false;
+        input.value = nextText;
+        return true;
+    }
+
+    function isExcelDoneError(error) {
+        return error?.code === 'TEMU_EXCEL_DONE';
+    }
+
+    const BATCH_STATE_KEY = 'temu_batch_run_state_v1';
+
+    function isBatchMode() {
+        return clean(FEATURES.runMode || RUN_CONTROL.mode || 'single').toLowerCase() === 'batch';
+    }
+
+    function setBatchRunningState(isRunning) {
+        if (isRunning) {
+            localStorage.setItem(BATCH_STATE_KEY, '1');
+        } else {
+            localStorage.removeItem(BATCH_STATE_KEY);
+        }
+    }
+
+    function isBatchRunningState() {
+        return localStorage.getItem(BATCH_STATE_KEY) === '1';
+    }
+
+    function clearExcelRuntimeState() {
+        const getProgressKey = window.__TEMU_EXCEL_GET_PROGRESS_KEY__;
+        const progressKey = typeof getProgressKey === 'function'
+            ? getProgressKey()
+            : `temu_excel_progress_v1::${clean(EXCEL_SOURCE.fileName || '标题.xlsx')}::${clean(EXCEL_SOURCE.column || 'A')}`;
+        localStorage.removeItem(progressKey);
+        localStorage.removeItem(BATCH_STATE_KEY);
+    }
+
+    function hardenSourceInput(input) {
+        if (!input) return;
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('autocapitalize', 'off');
+        input.setAttribute('autocorrect', 'off');
+        input.setAttribute('spellcheck', 'false');
+        input.setAttribute('data-form-type', 'other');
+        input.setAttribute('data-lpignore', 'true');
+        input.setAttribute('data-1p-ignore', 'true');
+        input.setAttribute('name', `temu-source-${Date.now()}`);
+        input.readOnly = true;
+        requestAnimationFrame(() => {
+            input.readOnly = false;
+        });
+    }
+
+    if (!isBatchMode()) {
+        setBatchRunningState(false);
+    }
+
+    function isCategoryCreatePage() {
+        return location.pathname.includes('/goods/create/category');
+    }
+
+    async function selectConfiguredCategory() {
+        const keyword = clean(CONFIG.categorySelection?.keyword || '');
+        const nextText = clean(CONFIG.categorySelection?.nextButtonText || '下一步');
+        if (!isCategoryCreatePage() || isBlankValue(keyword)) return false;
+
+        const categoryEl = await waitForStableElement(() => {
+            return [...document.querySelectorAll('div, span, p, a, button, label')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return text === keyword
+                        && style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0;
+                })
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]
+                || null;
+        }, 15000, 120, 360);
+        if (!categoryEl) throw new Error(`未找到商品分类：${keyword}`);
+
+        const categoryTarget = categoryEl.closest('button, a, label') || categoryEl;
+        if (typeof categoryTarget.click === 'function') categoryTarget.click();
+        else click(categoryTarget);
+        await wait(T.MED);
+
+        const nextBtn = await waitForStableElement(() => {
+            return [...document.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return text === nextText
+                        && style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 15000, 120, 360);
+        if (!nextBtn) throw new Error(`未找到按钮：${nextText}`);
+
+        if (typeof nextBtn.click === 'function') nextBtn.click();
+        else click(nextBtn);
+        await wait(T.MED);
+        return true;
+    }
+
     function readPanelData() {
         const input = document.getElementById('temu-onekey-source');
         const parsed = parseInputLine(input?.value || '');
@@ -97,14 +572,296 @@
         }
         STATE.modelText = parsed.model;
         STATE.productNameText = parsed.name;
-        CONFIG.parentSpec2.specValue = parsed.model;
-        CONFIG.sku.cargoNo = parsed.model;
+        if (!normalizeSpecValues(CONFIG.parentSpec2).length) {
+            CONFIG.parentSpec2.specValue = parsed.model;
+        }
+        if (isBlankValue(CONFIG.sku.cargoNo)) {
+            CONFIG.sku.cargoNo = parsed.model;
+        }
         return parsed;
+    }
+
+    async function selectConfiguredCategory2() {
+        const keyword = clean(CONFIG.categorySelection?.keyword || '');
+        const nextText = clean(CONFIG.categorySelection?.nextButtonText || '下一步');
+        if (!isCategoryCreatePage() || isBlankValue(keyword)) return false;
+
+        const categoryEl = await waitForStableElement(() => {
+            const isVisible = (el) => {
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return style.display !== 'none'
+                    && style.visibility !== 'hidden'
+                    && rect.width > 0
+                    && rect.height > 0;
+            };
+
+            const title = [...document.querySelectorAll('div, span, p, label')]
+                .find((el) => isVisible(el) && clean(el.innerText || el.textContent || '').startsWith('常用推荐'));
+
+            const scopes = [];
+            if (title?.parentElement) scopes.push(title.parentElement);
+            if (title?.parentElement?.parentElement) scopes.push(title.parentElement.parentElement);
+            scopes.push(document);
+
+            for (const scope of scopes) {
+                const hit = [...scope.querySelectorAll('div, span, p, a, button, label')]
+                    .filter((el) => isVisible(el) && clean(el.innerText || el.textContent || '') === keyword)
+                    .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+                if (hit) return hit;
+            }
+            return null;
+        }, 15000, 120, 360);
+        if (!categoryEl) throw new Error(`未找到商品分类：${keyword}`);
+
+        const categoryTarget = categoryEl.closest('button, a, label') || categoryEl;
+        if (typeof categoryTarget.click === 'function') categoryTarget.click();
+        else click(categoryTarget);
+        await wait(T.MED);
+
+        const nextBtn = await waitForStableElement(() => {
+            return [...document.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return text === nextText
+                        && style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 15000, 120, 360);
+        if (!nextBtn) throw new Error(`未找到按钮：${nextText}`);
+
+        if (typeof nextBtn.click === 'function') nextBtn.click();
+        else click(nextBtn);
+
+        await waitForStableElement(() => !isCategoryCreatePage() ? document.body : null, 20000, 120, 360);
+        return true;
     }
 
     /* ════════════════════════════════════════════════════════════════
        原点击/输入工具
     ════════════════════════════════════════════════════════════════ */
+
+    function isVisibleNodeForCategory(el) {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return style.display !== 'none'
+            && style.visibility !== 'hidden'
+            && rect.width > 0
+            && rect.height > 0;
+    }
+
+    function hasPostCategoryReadyMarkers() {
+        const bodyText = clean(document.body?.innerText || '');
+        if (!bodyText) return false;
+        return [
+            '商品名称',
+            '商品属性',
+            '尺码表',
+            '商品素材图',
+            '货号',
+            '敏感属性'
+        ].some((text) => bodyText.includes(text));
+    }
+
+    async function selectConfiguredCategory3() {
+        const keyword = clean(CONFIG.categorySelection?.keyword || '');
+        const nextText = clean(CONFIG.categorySelection?.nextButtonText || '下一步');
+        if (!isCategoryCreatePage() || isBlankValue(keyword)) return false;
+
+        const selectedBlock = await waitForStableElement(() => {
+            return [...document.querySelectorAll('div, span, p, label')]
+                .filter((el) => isVisibleNodeForCategory(el))
+                .find((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    return text.includes('已选分类') && text.includes(keyword);
+                }) || null;
+        }, 1200, 80, 180);
+
+        if (!selectedBlock) {
+            const categoryEl = await waitForStableElement(() => {
+                const title = [...document.querySelectorAll('div, span, p, label')]
+                    .find((el) => isVisibleNodeForCategory(el) && clean(el.innerText || el.textContent || '').includes('常用推荐'));
+
+                const scopes = [];
+                if (title?.parentElement) scopes.push(title.parentElement);
+                if (title?.parentElement?.parentElement) scopes.push(title.parentElement.parentElement);
+                scopes.push(document);
+
+                for (const scope of scopes) {
+                    const hits = [...scope.querySelectorAll('div, span, p, a, button, label')]
+                        .filter((el) => {
+                            if (!isVisibleNodeForCategory(el)) return false;
+                            const text = clean(el.innerText || el.textContent || '');
+                            if (!text || text.includes('已选分类')) return false;
+                            return text === keyword || text.includes(keyword);
+                        })
+                        .sort((a, b) => {
+                            const at = a.getBoundingClientRect();
+                            const bt = b.getBoundingClientRect();
+                            return (at.top - bt.top) || (at.width - bt.width);
+                        });
+                    if (hits.length) return hits[0];
+                }
+                return null;
+            }, 15000, 100, 260);
+            if (!categoryEl) throw new Error(`未找到商品分类：${keyword}`);
+
+            const categoryTarget = categoryEl.closest('button, a, label') || categoryEl;
+            if (typeof categoryTarget.click === 'function') categoryTarget.click();
+            else click(categoryTarget);
+
+            await waitForStableElement(() => {
+                return [...document.querySelectorAll('div, span, p, label')]
+                    .filter((el) => isVisibleNodeForCategory(el))
+                    .find((el) => {
+                        const text = clean(el.innerText || el.textContent || '');
+                        return text.includes('已选分类') && text.includes(keyword);
+                    }) || null;
+            }, 10000, 100, 220);
+        }
+
+        const nextBtn = await waitForStableElement(() => {
+            return [...document.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    if (!isVisibleNodeForCategory(el)) return false;
+                    const text = clean(el.innerText || el.textContent || '');
+                    return text === nextText || text.includes(nextText);
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 15000, 100, 260);
+        if (!nextBtn) throw new Error(`未找到按钮：${nextText}`);
+
+        const beforeUrl = location.href;
+        if (typeof nextBtn.click === 'function') nextBtn.click();
+        else click(nextBtn);
+
+        const readyBody = await waitForStableElement(() => {
+            const urlChanged = location.href !== beforeUrl && !isCategoryCreatePage();
+            if (urlChanged && hasPostCategoryReadyMarkers()) return document.body;
+            if (!isCategoryCreatePage() && hasPostCategoryReadyMarkers()) return document.body;
+            return null;
+        }, 30000, 120, 500);
+        if (!readyBody) {
+            throw new Error('点击下一步后，未等到商品发布页面加载完成');
+        }
+        return true;
+    }
+
+    function isPublishFormPageReady2() {
+        const path = location.pathname || '';
+        if (path.includes('/goods/create/category')) return false;
+        const categoryPanel = document.querySelector('[class*="product-category-select_panelContainer__"]')
+            || document.querySelector('[class*="product-category-select_productPublishContainer__"]');
+        if (categoryPanel && isVisibleNodeForCategory(categoryPanel)) return false;
+        const productNameControl = typeof findProductNameInput === 'function' ? findProductNameInput() : null;
+        if (productNameControl) return true;
+        if (path.includes('/goods/edit') || path.includes('/goods/add')) {
+            const bodyText = clean(document.body?.innerText || '');
+            return bodyText.includes('商品名称')
+                || bodyText.includes('商品属性')
+                || bodyText.includes('尺码表')
+                || bodyText.includes('商品素材图')
+                || bodyText.includes('货号');
+        }
+        const bodyText = clean(document.body?.innerText || '');
+        return bodyText.includes('商品名称')
+            || bodyText.includes('商品属性')
+            || bodyText.includes('尺码表')
+            || bodyText.includes('商品素材图')
+            || bodyText.includes('货号');
+    }
+
+    async function selectConfiguredCategory4() {
+        const keyword = clean(CONFIG.categorySelection?.keyword || '');
+        const nextText = clean(CONFIG.categorySelection?.nextButtonText || '下一步');
+        const preferredTexts = (Array.isArray(CONFIG.categorySelection?.recommendedTexts) ? CONFIG.categorySelection.recommendedTexts : [])
+            .map((text) => clean(text))
+            .filter(Boolean);
+        if (!isCategoryCreatePage() || (!keyword && !preferredTexts.length)) return false;
+
+        const publishRoot = document.querySelector('[class*="product-category-select_productPublishContainer__"]')
+            || document.querySelector('[class*="product-category-select_productCreateContainer__"]')
+            || document;
+        const panelRoot = publishRoot.querySelector('[class*="product-category-select_panelContainer__"]') || publishRoot;
+
+        const isSelected = () => {
+            const text = clean(panelRoot.innerText || '');
+            return text.includes('已选分类') && ((keyword && text.includes(keyword)) || preferredTexts.some((item) => text.includes(item)));
+        };
+
+        if (!isSelected()) {
+            const categoryEl = await waitForStableElement(() => {
+                const candidates = [...panelRoot.querySelectorAll('div, span, p, a, button, label')]
+                    .filter((el) => isVisibleNodeForCategory(el))
+                    .filter((el) => {
+                        const text = clean(el.innerText || el.textContent || '');
+                        if (!text || text.includes('常用推荐') || text.includes('已选分类') || text.includes('全部分类')) return false;
+                        const rect = el.getBoundingClientRect();
+                        if (rect.y < 340 || rect.y > 430 || rect.width > 280) return false;
+                        return preferredTexts.includes(text)
+                            || preferredTexts.some((item) => text.includes(item))
+                            || (keyword && text.includes(keyword));
+                    })
+                    .sort((a, b) => {
+                        const at = a.getBoundingClientRect();
+                        const bt = b.getBoundingClientRect();
+                        return (at.y - bt.y) || (at.x - bt.x) || (at.width - bt.width);
+                    });
+                return candidates[0] || null;
+            }, 15000, 100, 260);
+            if (!categoryEl) throw new Error(`未找到商品分类：${keyword || preferredTexts[0] || ''}`);
+
+            const categoryTarget = categoryEl.closest('button, a, label') || categoryEl;
+            if (typeof categoryTarget.click === 'function') categoryTarget.click();
+            else click(categoryTarget);
+            await wait(CATEGORY_TIMING.afterCategoryClickMs ?? T.MICRO);
+        }
+
+        const nextBtn = await waitForStableElement(() => {
+            return [...publishRoot.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    if (!isVisibleNodeForCategory(el)) return false;
+                    const text = clean(el.innerText || el.textContent || '');
+                    return text === nextText || text.includes(nextText);
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(-1) || null;
+        }, 15000, 100, 260);
+        if (!nextBtn) throw new Error(`未找到按钮：${nextText}`);
+
+        if (isFeatureOn('randomWaitBeforeCategoryNext')) {
+            await waitRandomBetween(
+                RANDOM_WAIT_TIMING.categoryNextMinMs,
+                RANDOM_WAIT_TIMING.categoryNextMaxMs
+            );
+        }
+
+        const beforeUrl = location.href;
+        if (typeof nextBtn.click === 'function') nextBtn.click();
+        else click(nextBtn);
+
+        const readyBody = await waitForStableElement(() => {
+            const urlChanged = location.href !== beforeUrl;
+            const categoryPanelStillVisible = document.querySelector('[class*="product-category-select_panelContainer__"]')
+                || document.querySelector('[class*="product-category-select_productPublishContainer__"]');
+            if (categoryPanelStillVisible && isVisibleNodeForCategory(categoryPanelStillVisible)) return null;
+            if (urlChanged && isPublishFormPageReady2()) return document.body;
+            if (isPublishFormPageReady2()) return document.body;
+            return null;
+        }, 30000, CATEGORY_TIMING.nextPagePollMs ?? T.SHORT, CATEGORY_TIMING.nextPageStableMs ?? T.MED);
+        if (!readyBody) {
+            throw new Error('点击下一步后，未等到商品发布页面加载完成');
+        }
+        return true;
+    }
 
     async function superClick(el) {
         if (!el) return;
@@ -150,6 +907,167 @@
         el.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+    function setNativeInputValue(el, val) {
+        if (!el) return;
+        const proto = el instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+        const prev = el.value;
+        if (descriptor?.set) {
+            descriptor.set.call(el, val);
+        } else {
+            el.value = val;
+        }
+        const tracker = el._valueTracker;
+        if (tracker) tracker.setValue(prev);
+    }
+
+    function commitTextEntry(el, val) {
+        if (!el) return;
+        const targetValue = String(val ?? '');
+        setNativeInputValue(el, targetValue);
+        el.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            composed: true,
+            data: targetValue,
+            inputType: 'insertText'
+        }));
+        el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        ['Enter', 'Tab'].forEach((key) => {
+            el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        });
+        el.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
+    }
+
+    async function commitTextEntryCharByChar(el, val, stepMs = PARENT_SPEC_TIMING.charTypeMs ?? 90) {
+        if (!el) return;
+        const targetValue = String(val ?? '');
+        const clickTarget = el.closest('.beast-input-inner-wrapper, [class*="IPT_inputWrapper"], [class*="IPT_outerWrapper"], td, div') || el;
+        click(clickTarget);
+        await wait(0);
+        click(el);
+        await wait(0);
+        el.focus();
+        const activateStart = Date.now();
+        while (Date.now() - activateStart < (PARENT_SPEC_TIMING.activateTimeoutMs ?? 1500)) {
+            const activeElement = document.activeElement;
+            const wrapper = el.closest('.beast-input-inner-wrapper, [class*="IPT_inputWrapper"], [class*="IPT_outerWrapper"]');
+            const wrapperClass = wrapper ? String(wrapper.className || '') : '';
+            if (
+                activeElement === el
+                || el.matches(':focus')
+                || wrapperClass.includes('focused')
+                || wrapperClass.includes('active')
+            ) {
+                break;
+            }
+            click(el);
+            await wait(60);
+        }
+        setNativeInputValue(el, '');
+        el.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            composed: true,
+            data: null,
+            inputType: 'deleteContentBackward'
+        }));
+        for (const ch of targetValue) {
+            const nextValue = `${el.value || ''}${ch}`;
+            setNativeInputValue(el, nextValue);
+            el.dispatchEvent(new InputEvent('input', {
+                bubbles: true,
+                composed: true,
+                data: ch,
+                inputType: 'insertText'
+            }));
+            await wait(stepMs);
+        }
+        el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        ['Enter', 'Tab'].forEach((key) => {
+            el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+        });
+        el.dispatchEvent(new FocusEvent('blur', { bubbles: true, composed: true }));
+    }
+
+    function readCommittedInputValue(el) {
+        if (!el) return '';
+        const raw = clean(el.value || el.getAttribute('value') || '');
+        if (!raw || raw === '请输入') return '';
+        return raw;
+    }
+
+    async function ensureInputValue(el, expectedValue, options = {}) {
+        const targetValue = clean(expectedValue);
+        if (!el || isBlankValue(targetValue)) return;
+        const retryMs = options.retryMs ?? FIELD_VERIFY_TIMING.retryMs ?? T.SHORT;
+        const timeoutMs = options.timeoutMs ?? FIELD_VERIFY_TIMING.timeoutMs ?? 5000;
+        const writer = typeof options.writer === 'function' ? options.writer : ((node, value) => setVal(node, value));
+        const matcher = typeof options.matcher === 'function'
+            ? options.matcher
+            : ((current, expected) => current === expected || current.includes(expected) || expected.includes(current));
+        const start = Date.now();
+        while (true) {
+            const currentValue = readCommittedInputValue(el);
+            if (currentValue && matcher(currentValue, targetValue)) return;
+            if (Date.now() - start > timeoutMs) {
+                throw new Error(`字段未成功写入：${targetValue}`);
+            }
+            el.focus();
+            writer(el, targetValue);
+            await wait(retryMs);
+        }
+    }
+
+    async function ensureDropdownValue(item, expectedValue) {
+        const targetValue = clean(expectedValue);
+        if (!item || isBlankValue(targetValue)) return;
+        const retryMs = FIELD_VERIFY_TIMING.retryMs ?? T.SHORT;
+        const timeoutMs = FIELD_VERIFY_TIMING.timeoutMs ?? 5000;
+        const start = Date.now();
+        while (true) {
+            const itemText = clean(item.innerText || item.textContent || '');
+            const inputValue = readCommittedInputValue(item.querySelector('input'));
+            if (
+                itemText.includes(targetValue)
+                || inputValue === targetValue
+                || inputValue.includes(targetValue)
+                || targetValue.includes(inputValue)
+            ) {
+                return;
+            }
+            if (Date.now() - start > timeoutMs) {
+                throw new Error(`下拉未成功选中：${targetValue}`);
+            }
+            const trigger = item.querySelector('.ST_outerWrapper_5-120-1, .beast-select-selector, input');
+            if (trigger) fastClick(trigger);
+            const input = item.querySelector('input');
+            if (input) {
+                setReactValue(input, targetValue);
+                await wait(ATTRIBUTE_TIMING.typeValueMs ?? 0);
+            }
+            await pickOptionExact(targetValue);
+            await wait(retryMs);
+        }
+    }
+
+    async function ensureSpecInputValue(el, expectedValue, options = {}) {
+        await ensureInputValue(el, expectedValue, {
+            retryMs: PARENT_SPEC_TIMING.verifyRetryMs ?? FIELD_VERIFY_TIMING.retryMs ?? T.SHORT,
+            timeoutMs: PARENT_SPEC_TIMING.verifyTimeoutMs ?? FIELD_VERIFY_TIMING.timeoutMs ?? 5000,
+            writer: options.writer || ((node, targetValue) => commitTextEntry(node, targetValue))
+        });
+    }
+
+    async function writeSpecValue(el, value) {
+        if (!el || isBlankValue(value)) return;
+        await commitTextEntryCharByChar(el, value);
+        await ensureSpecInputValue(el, value);
+        await wait(PARENT_SPEC_TIMING.valueFillDoneMs ?? T.SHORT);
+    }
+
     function click(el) {
         if (!el) return;
         el.scrollIntoView({ block: 'center' });
@@ -165,7 +1083,7 @@
     }
 
     async function pickOptionExact(val) {
-        await wait(0);
+        await wait(ATTRIBUTE_TIMING.openDropdownMs ?? 0);
         const popups = Array.from(document.querySelectorAll(
             '.beast-select-dropdown:not([style*="display: none"]), .ST_popupWrapper_5-120-1, [class*="ST_popup"]'
         )).filter((el) => window.getComputedStyle(el).display !== 'none');
@@ -177,6 +1095,7 @@
             || opts.find((o) => o.innerText.trim().includes(val));
         if (hit) {
             fastClick(hit);
+            await wait(ATTRIBUTE_TIMING.pickOptionDoneMs ?? 0);
             return true;
         }
         return false;
@@ -193,6 +1112,14 @@
     }
 
     async function selectDropdown(labelText, val) {
+        if (isBlankValue(labelText) || isBlankValue(val)) return;
+        if (Array.isArray(val)) {
+            for (const one of val.filter((x) => !isBlankValue(x))) {
+                await selectDropdown(labelText, one);
+                await wait(ATTRIBUTE_TIMING.betweenValuesMs ?? T.SHORT);
+            }
+            return;
+        }
         const item = findItemV26(labelText);
         if (!item) return;
         const trigger = item.querySelector('.ST_outerWrapper_5-120-1, .beast-select-selector, input');
@@ -202,17 +1129,21 @@
         const input = item.querySelector('input');
         if (input) {
             setReactValue(input, val);
-            await wait(0);
+            await wait(ATTRIBUTE_TIMING.typeValueMs ?? 0);
         }
         await pickOptionExact(val);
+        await ensureDropdownValue(item, val);
     }
 
     async function selectProvince() {
+        if (isBlankValue(CONFIG.province)) return;
         const provInp = document.querySelector('input[placeholder="请选择省份"]');
         if (!provInp) return;
+        const item = provInp.closest('.Form_item_5-120-1, [class*="Form_item_"], form, section, div') || provInp.parentElement;
         fastClick(provInp.closest('.ST_outerWrapper_5-120-1') || provInp);
         setReactValue(provInp, CONFIG.province);
         await pickOptionExact(CONFIG.province);
+        await ensureDropdownValue(item, CONFIG.province);
     }
 
     async function clickAddSpec2() {
@@ -285,8 +1216,44 @@
             .filter((el) => {
                 if (!el.readOnly) return false;
                 const ctrl = getCtrl(el);
-                return ctrl?.options?.some((o) => String(o.value) === '1001');
+                const ids = getParentSpecTypeIds();
+                return ctrl?.options?.some((o) => ids.includes(String(o.value)));
             });
+    }
+
+    function findSpecBlockRoot(specTypeEl) {
+        let root = specTypeEl.closest(
+            '[class*="Form_item_"], [class*="specRow"], [class*="SpecRow"], tr, [class*="row_"], [class*="Row_"]'
+        ) || specTypeEl.parentElement;
+
+        let node = root;
+        let depth = 0;
+        while (node && depth < 8) {
+            const text = clean(node.innerText || '');
+            if (text.includes('继续添加子规格') || text.includes('添加子规格')) {
+                root = node;
+            }
+            node = node.parentElement;
+            depth++;
+        }
+        return root || specTypeEl.parentElement;
+    }
+
+    function listEditableSpecInputs(root) {
+        return [...(root || document).querySelectorAll('input, textarea')]
+            .filter((el) => !el.readOnly && !el.disabled)
+            .filter((el) => !['file', 'radio', 'checkbox', 'hidden'].includes((el.type || '').toLowerCase()));
+    }
+
+    function findSpecificSpecTableRoot(labelText) {
+        const normalize = (t) => clean(t).replace(/^\+\s*/, '');
+        const tables = [...document.querySelectorAll('table.TB_tableWrapper_5-120-1')];
+        return tables.find((table) => {
+            const text = clean(table.innerText || '');
+            const hasContinue = [...table.querySelectorAll('button, div, span, a')]
+                .some((el) => normalize(el.innerText) === '继续添加子规格');
+            return hasContinue && text.includes(`*${labelText}`);
+        }) || null;
     }
 
     async function fillOneParentSpec(specTypeEl, typeValueId, specTextValue) {
@@ -294,7 +1261,7 @@
         if (!pickById(ctrl, typeValueId)) {
             pickByLabel(ctrl, String(typeValueId));
         }
-        await wait(T.MED);
+        await wait(PARENT_SPEC_TIMING.typePickDoneMs ?? T.MED);
 
         const container = specTypeEl.closest(
             '[class*="specRow"], [class*="SpecRow"], tr, [class*="row_"], [class*="Row_"]'
@@ -312,30 +1279,82 @@
         }
 
         if (valueEl) {
-            valueEl.focus();
-            setVal(valueEl, specTextValue);
-            await wait(T.SHORT);
+            await writeSpecValue(valueEl, specTextValue);
+            await wait(PARENT_SPEC_TIMING.valueFillDoneMs ?? T.SHORT);
         } else {
             console.warn('[Temu助手] 找不到规格值输入框');
         }
+        return { blockRoot: findSpecBlockRoot(specTypeEl), valueEl };
+    }
+
+    async function clickContinueAddChildSpec(root = document) {
+        const normalize = (t) => clean(t).replace(/^\+\s*/, '');
+        const btn = [...root.querySelectorAll('button')]
+            .find((el) => normalize(el.innerText) === '继续添加子规格')
+            || [...root.querySelectorAll('div, span, a')]
+                .find((el) => normalize(el.innerText) === '继续添加子规格');
+        if (!btn) throw new Error('未找到“继续添加子规格”按钮');
+        click(btn.closest('button') || btn);
+        await wait(PARENT_SPEC_TIMING.continueAddMs ?? T.MED);
     }
 
     async function fillParentSpecs() {
+        const spec1Values = normalizeSpecValues(CONFIG.parentSpec1);
+        const spec2Values = normalizeSpecValues(CONFIG.parentSpec2, STATE.modelText);
+        const hasParent1 = !isBlankValue(CONFIG.parentSpec1?.typeValueId) && spec1Values.length > 0;
+        const hasParent2 = !isBlankValue(CONFIG.parentSpec2?.typeValueId) && spec2Values.length > 0;
+        if (!hasParent1 && !hasParent2) return;
+
+        const appendChildSpecValues = async (values, root) => {
+            let inputs = listEditableSpecInputs(root);
+            for (let i = 1; i < values.length; i++) {
+                const beforeCount = inputs.length;
+                await clickContinueAddChildSpec(root);
+                const start = Date.now();
+                while (true) {
+                    inputs = listEditableSpecInputs(root);
+                    if (inputs.length > beforeCount) break;
+                    if (Date.now() - start > 5000) throw new Error('新增子规格输入框超时');
+                    await wait(SKU_TIMING.specPollMs ?? T.SHORT);
+                }
+
+                const input = inputs[beforeCount];
+                if (!input) throw new Error(`未找到子规格输入框 ${i + 1}`);
+                await writeSpecValue(input, values[i]);
+                await wait(PARENT_SPEC_TIMING.childValueFillDoneMs ?? T.SHORT);
+            }
+        };
+
+        if (hasParent2) {
+            await clickAddSpec2();
+            await wait(PARENT_SPEC_TIMING.continueAddMs ?? T.MED);
+        }
+
         let specInputs = findParentSpecTypeInputs();
-        if (!specInputs.length) {
+        if (hasParent1 && !specInputs.length) {
             console.warn('[Temu助手] 未找到父规格1');
             return;
         }
-        await fillOneParentSpec(specInputs[0], CONFIG.parentSpec1.typeValueId, CONFIG.parentSpec1.specValue);
+        if (hasParent1) {
+            const parent1 = await fillOneParentSpec(specInputs[0], CONFIG.parentSpec1.typeValueId, spec1Values[0]);
+            const root1 = findSpecificSpecTableRoot('颜色') || parent1.blockRoot;
+            if (spec1Values.length > 1) {
+                await appendChildSpecValues(spec1Values, root1);
+            }
+        }
 
-        await clickAddSpec2();
+        if (!hasParent2) return;
 
         specInputs = findParentSpecTypeInputs();
         if (specInputs.length < 2) {
             console.warn('[Temu助手] 未找到父规格2');
             return;
         }
-        await fillOneParentSpec(specInputs[1], CONFIG.parentSpec2.typeValueId, CONFIG.parentSpec2.specValue);
+        const parent2 = await fillOneParentSpec(specInputs[1], CONFIG.parentSpec2.typeValueId, spec2Values[0]);
+        const root2 = findSpecificSpecTableRoot('型号') || parent2.blockRoot;
+        if (spec2Values.length > 1) {
+            await appendChildSpecValues(spec2Values, root2);
+        }
     }
 
     function isEditableTextControl(el) {
@@ -395,6 +1414,7 @@
     }
 
     async function fillProductName() {
+        if (isBlankValue(STATE.productNameText)) return;
         const input = findProductNameInput();
         if (!input) {
             console.warn('[Temu助手] 未找到商品名称输入框');
@@ -402,11 +1422,45 @@
         }
         input.focus();
         setVal(input, STATE.productNameText);
+        await ensureInputValue(input, STATE.productNameText);
         await wait(T.SHORT);
     }
 
     async function fillDimensions() {
-        for (const { marker, value } of CONFIG.dimensions) {
+        const dimensions = getDimensionConfig();
+        const modelValues = getParentSpec2ModelNames();
+
+        const volumeTable = document.querySelector('.product-sku_skuTableContainer__sX1e0 table.performance-table_performanceTable__dwfgW')
+            || document.querySelector('table.performance-table_performanceTable__dwfgW');
+        if (!Array.isArray(dimensions) && volumeTable && modelValues.length) {
+            const rows = [...volumeTable.querySelectorAll('tbody tr')].filter((row) => row.querySelector('input[placeholder="请输入"]'));
+            for (const row of rows) {
+                const rowText = clean(row.innerText || '');
+                const modelName = modelValues.find((name) => rowText.includes(name)) || '';
+                const rowValues = getDimensionValuesByModel(modelName);
+                const inputs = [...row.querySelectorAll('input[placeholder="请输入"]')]
+                    .filter((el) => !el.disabled && !el.readOnly)
+                    .slice(0, 4);
+                for (let i = 0; i < Math.min(inputs.length, rowValues.length); i++) {
+                    if (isBlankValue(rowValues[i])) continue;
+                    inputs[i].focus();
+                    setVal(inputs[i], rowValues[i]);
+                    await ensureInputValue(inputs[i], rowValues[i]);
+                    await wait(SKU_TIMING.dimensionRowMs ?? T.MICRO);
+                }
+            }
+            return;
+        }
+
+        const fallbackItems = Array.isArray(dimensions)
+            ? activeItems(dimensions)
+            : (dimensions.markers || ['最长边', '次长边', '最短边', 'g']).map((marker, index) => ({
+                marker,
+                value: getDimensionDefaultValues()[index] || ''
+            }));
+
+        for (const { marker, value } of fallbackItems) {
+            if (isBlankValue(marker) || isBlankValue(value)) continue;
             const target = [...document.querySelectorAll('input, textarea')]
                 .filter((el) => !el.disabled && !el.readOnly && clean(el.placeholder) === '请输入')
                 .find((el) => clean(el.closest('div')?.innerText || '').includes(marker));
@@ -416,7 +1470,8 @@
             }
             target.focus();
             setVal(target, value);
-            await wait(100);
+            await ensureInputValue(target, value);
+            await wait(SKU_TIMING.dimensionFallbackMs ?? T.SHORT);
         }
     }
 
@@ -433,32 +1488,32 @@
         if (!trigger) throw new Error('未找到“添加尺码表”按钮');
 
         click(trigger.closest('button') || trigger);
-        await wait(500);
+        await wait(SIZE_CHART_TIMING.openDialogMs ?? T.MED);
 
         const start = Date.now();
         while (!modalBody()) {
             if (Date.now() - start > 5000) throw new Error('尺码表弹层未打开');
-            await wait(100);
+            await wait(SIZE_CHART_TIMING.pollMs ?? T.SHORT);
         }
     }
 
     function getBaseCheckBoxes() {
         const modal = modalBody();
         if (!modal) return [];
+        const targets = new Set(activeItems(CONFIG.sizeChart).map((item) => `${clean(item.label)}(cm)`));
         return [...modal.querySelectorAll('label[data-testid="beast-core-checkbox"]')]
-            .filter((label) => {
-                const txt = clean(label.innerText);
-                return txt === '长度(cm)' || txt === '宽度(cm)' || txt === '高度(cm)';
-            });
+            .filter((label) => targets.has(clean(label.innerText)));
     }
 
     async function waitUntilBaseMetricsReady() {
+        const expected = activeItems(CONFIG.sizeChart).length;
+        if (!expected) return [];
         const start = Date.now();
         while (true) {
             const boxes = getBaseCheckBoxes();
-            if (boxes.length === 3) return boxes;
+            if (boxes.length === expected) return boxes;
             if (Date.now() - start > 5000) throw new Error('尺码表基础选项未就绪');
-            await wait(100);
+            await wait(SIZE_CHART_TIMING.pollMs ?? T.SHORT);
         }
     }
 
@@ -468,7 +1523,7 @@
             const checkbox = label.querySelector('input[type="checkbox"]');
             if (checkbox && !checkbox.checked) {
                 click(checkbox);
-                await wait(120);
+                await wait(SIZE_CHART_TIMING.checkboxMs ?? T.SHORT);
             }
         }
     }
@@ -476,21 +1531,19 @@
     async function ensureRangeCheckboxes() {
         const modal = modalBody();
         if (!modal) throw new Error('未找到尺码表弹层');
+        const labels = activeItems(CONFIG.sizeChart).map((item) => `${clean(item.label)} 范围区间`);
+        if (!labels.length) return [];
 
         const start = Date.now();
         while (true) {
             const text = clean(modal.innerText);
-            if (
-                text.includes('长度 范围区间') &&
-                text.includes('宽度 范围区间') &&
-                text.includes('高度 范围区间')
-            ) {
-                const rangeBoxes = [...modal.querySelectorAll('input[type="checkbox"]')].slice(-3);
-                if (rangeBoxes.length === 3) return rangeBoxes;
+            if (labels.every((label) => text.includes(label))) {
+                const rangeBoxes = [...modal.querySelectorAll('input[type="checkbox"]')].slice(-labels.length);
+                if (rangeBoxes.length === labels.length) return rangeBoxes;
             }
 
             if (Date.now() - start > 5000) throw new Error('范围区间复选框未就绪');
-            await wait(100);
+            await wait(SIZE_CHART_TIMING.pollMs ?? T.SHORT);
         }
     }
 
@@ -503,6 +1556,9 @@
     }
 
     async function fillSizeChart() {
+        const charts = activeItems(CONFIG.sizeChart).filter((item) => !isBlankValue(item.label));
+        if (!charts.length) return;
+
         await openSizeChartDialog();
         await clickBaseMetrics();
 
@@ -510,21 +1566,23 @@
         for (const box of rangeBoxes) {
             if (!box.checked) {
                 click(box);
-                await wait(150);
+                await wait(SIZE_CHART_TIMING.rangeCheckboxMs ?? T.SHORT);
             }
         }
 
         const start = Date.now();
-        while (getRangeInputs().length < 6) {
+        const expectedCount = charts.length * 2;
+        while (getRangeInputs().length < expectedCount) {
             if (Date.now() - start > 5000) throw new Error('范围输入框未出现');
-            await wait(100);
+            await wait(SIZE_CHART_TIMING.pollMs ?? T.SHORT);
         }
 
         const inputs = getRangeInputs();
-        const values = ['29', '31', '20', '22', '13', '15'];
-        for (let i = 0; i < 6; i++) {
+        const values = charts.flatMap((item) => [item.min, item.max]).filter((v) => !isBlankValue(v));
+        for (let i = 0; i < values.length; i++) {
             setVal(inputs[i], values[i]);
-            await wait(100);
+            await ensureInputValue(inputs[i], values[i]);
+            await wait(SIZE_CHART_TIMING.inputMs ?? T.SHORT);
         }
 
         const confirm = [...document.querySelectorAll('button, span, div')]
@@ -535,12 +1593,14 @@
         const closeStart = Date.now();
         while (modalBody()) {
             if (Date.now() - closeStart > 5000) break;
-            await wait(100);
+            await wait(SIZE_CHART_TIMING.pollMs ?? T.SHORT);
         }
-        await wait(300);
+        await wait(SIZE_CHART_TIMING.closeDialogMs ?? T.MED);
     }
 
     async function selectSensitiveNo() {
+        const targetLabel = clean(CONFIG.sensitiveAttrValue || '否');
+        if (isBlankValue(targetLabel)) return;
         const input = [...document.querySelectorAll('input')].find((el) => clean(el.placeholder) === '敏感属性');
         const trigger = input
             ? input.closest('[class*="ST_outerWrapper"], [class*="IPT_inputWrapper"], [class*="IPT_outerWrapper"], div')
@@ -551,14 +1611,14 @@
         if (!trigger) throw new Error('未找到敏感属性触发器');
 
         click(trigger);
-        await wait(300);
+        await wait(T.MED);
 
         const noLabel = [...document.querySelectorAll('label, span, div')]
-            .find((el) => clean(el.innerText) === '否');
+            .find((el) => clean(el.innerText) === targetLabel);
         if (!noLabel) throw new Error('未找到“否”选项');
 
         click(noLabel.closest('label') || noLabel);
-        await wait(300);
+        await wait(T.MED);
     }
 
     async function clickBatchFill() {
@@ -573,15 +1633,596 @@
                 } else {
                     click(target);
                 }
-                await wait(300);
+                await wait(T.MED);
                 return true;
             }
-            await wait(100);
+            await wait(T.SHORT);
         }
         throw new Error('未找到“批量填写”按钮');
     }
 
+    async function clickComplianceAgreement() {
+        const label = [...document.querySelectorAll('label[data-testid="beast-core-checkbox"], label')]
+            .find((el) => clean(el.innerText || el.textContent || '').includes('我已阅读并同意')
+                && clean(el.innerText || el.textContent || '').includes('商品合规声明'));
+        if (!label) {
+            console.warn('[Temu助手] 未找到商品合规声明勾选框');
+            return;
+        }
+        const checkbox = label.querySelector('input[type="checkbox"]');
+        if (checkbox?.checked) return;
+
+        if (typeof label.click === 'function') label.click();
+        else click(label);
+        await wait(T.SHORT);
+    }
+
+    async function clickCreateButton() {
+        const agreementLabel = [...document.querySelectorAll('label[data-testid="beast-core-checkbox"], label')]
+            .find((el) => clean(el.innerText || el.textContent || '').includes('我已阅读并同意')
+                && clean(el.innerText || el.textContent || '').includes('商品合规声明'));
+        const scopedButtons = agreementLabel?.parentElement
+            ? [...agreementLabel.parentElement.querySelectorAll('button, [role="button"], a, span, div')]
+            : [];
+        const btn = scopedButtons
+            .filter((el) => {
+                const text = clean(el.innerText || el.textContent || '');
+                if (text !== '创建') return false;
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            })
+            .map((el) => el.closest('button') || el)
+            .at(0)
+            || [...document.querySelectorAll('button, [role="button"], span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '创建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                })
+                .map((el) => el.closest('button') || el)
+                .at(0)
+            || null;
+        if (!btn) {
+            console.warn('[Temu助手] 未找到创建按钮');
+            return;
+        }
+        if (typeof btn.click === 'function') btn.click();
+        else click(btn);
+        await wait(T.MED);
+    }
+
+    async function clickContinueCreateButton() {
+        const start = Date.now();
+        while (Date.now() - start < 15000) {
+            const btn = [...document.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '继续新建商品' && text !== '继续新建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+            if (btn) {
+                if (typeof btn.click === 'function') btn.click();
+                else click(btn);
+                await wait(T.MED);
+                return true;
+            }
+            await wait(SKU_TIMING.specPollMs ?? T.SHORT);
+        }
+        console.warn('[Temu助手] 未找到继续新建商品按钮');
+        return false;
+    }
+
+    async function clickComplianceAgreement() {
+        const textTarget = '我已阅读并同意《商品合规声明》';
+        const label = [...document.querySelectorAll('label, div, span, p')]
+            .find((el) => clean(el.innerText || el.textContent || '') === textTarget);
+        if (!label) {
+            console.warn('[Temu助手] 未找到商品合规声明区域');
+            return;
+        }
+
+        const wrapper = label.closest('label, div, span')?.parentElement || label.parentElement || label;
+        const checkbox = wrapper.querySelector('input[type="checkbox"]')
+            || label.closest('label')?.querySelector('input[type="checkbox"]')
+            || null;
+
+        if (checkbox) {
+            if (!checkbox.checked) {
+                click(checkbox);
+                await wait(T.SHORT);
+            }
+            return;
+        }
+
+        const clickable = [...(wrapper || document).querySelectorAll('label, span, div, i')]
+            .find((el) => {
+                const text = clean(el.innerText || el.textContent || '');
+                if (text && text !== textTarget) return false;
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            })
+            || label;
+        click(clickable);
+        await wait(T.SHORT);
+    }
+
+    async function waitForStableElement(fn, timeoutMs = 15000, stepMs = 120, stableMs = 360) {
+        const start = Date.now();
+        let stableStart = 0;
+        let lastKey = '';
+        let lastEl = null;
+        while (Date.now() - start < timeoutMs) {
+            const el = fn();
+            if (!el) {
+                stableStart = 0;
+                lastKey = '';
+                lastEl = null;
+                await wait(stepMs);
+                continue;
+            }
+            const rect = el.getBoundingClientRect();
+            const key = `${clean(el.innerText || el.textContent || '')}|${Math.round(rect.left)}|${Math.round(rect.top)}|${Math.round(rect.width)}|${Math.round(rect.height)}`;
+            if (key !== lastKey) {
+                lastKey = key;
+                lastEl = el;
+                stableStart = Date.now();
+            } else if (Date.now() - stableStart >= stableMs) {
+                return lastEl;
+            }
+            await wait(stepMs);
+        }
+        return null;
+    }
+
+    async function clickCreateButtonStable() {
+        const btn = await waitForStableElement(() => {
+            const agreementLabel = [...document.querySelectorAll('label[data-testid="beast-core-checkbox"], label')]
+                .find((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    return text.includes('我已阅读并同意') && text.includes('商品合规声明');
+                });
+            const scope = agreementLabel?.parentElement || agreementLabel?.closest('div, section, article') || document;
+            return [...scope.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '创建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 15000, 120, 360);
+        if (!btn) {
+            console.warn('[Temu助手] 未找到创建按钮');
+            return false;
+        }
+
+        if (isFeatureOn('randomWaitBeforeCreate')) {
+            await waitRandomBetween(
+                RANDOM_WAIT_TIMING.createMinMs,
+                RANDOM_WAIT_TIMING.createMaxMs
+            );
+        }
+
+        if (typeof btn.click === 'function') btn.click();
+        else click(btn);
+        await wait(T.MED);
+        return true;
+    }
+
+    async function clickCreateButtonStable2() {
+        const btn = await waitForStableElement(() => {
+            return [...document.querySelectorAll('button, [role="button"]')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '创建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                })
+                .sort((a, b) => {
+                    const ar = a.getBoundingClientRect();
+                    const br = b.getBoundingClientRect();
+                    return (br.top - ar.top) || (ar.left - br.left);
+                })
+                .at(0) || null;
+        }, 15000, 120, 360);
+        if (!btn) {
+            console.warn('[Temu助手] 未找到创建按钮');
+            return false;
+        }
+        if (typeof btn.click === 'function') btn.click();
+        else click(btn);
+        await wait(T.MED);
+        return true;
+    }
+
+    async function clickContinueCreateButtonStable() {
+        const successDialog = await waitForStableElement(() => {
+            return [...document.querySelectorAll('div, section, article')]
+                .find((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0
+                        && text.includes('创建成功')
+                        && text.includes('继续新建商品')
+                        && text.includes('查看商品列表');
+                }) || null;
+        }, 20000, 120, 420);
+        if (!successDialog) {
+            console.warn('[Temu助手] 未找到创建成功弹层');
+            return false;
+        }
+        const btn = await waitForStableElement(() => {
+            return [...successDialog.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '继续新建商品' && text !== '继续新建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 10000, 120, 420);
+        if (!btn) {
+            console.warn('[Temu助手] 未找到继续新建商品按钮');
+            return false;
+        }
+        if (typeof btn.click === 'function') btn.click();
+        else click(btn);
+        await wait(T.MED);
+
+        if (isCategoryCreatePage()) {
+            await selectConfiguredCategory();
+        } else {
+            const start = Date.now();
+            while (Date.now() - start < 20000) {
+                if (isCategoryCreatePage()) {
+                    await selectConfiguredCategory();
+                    break;
+                }
+                await wait(CATEGORY_TIMING.nextPagePollMs ?? T.SHORT);
+            }
+        }
+        return true;
+    }
+
+    async function clickContinueCreateButtonStable2() {
+        const successDialog = await waitForStableElement(() => {
+            return [...document.querySelectorAll('div, section, article')]
+                .find((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0
+                        && text.includes('创建成功')
+                        && text.includes('继续新建商品')
+                        && text.includes('查看商品列表');
+                }) || null;
+        }, 20000, 120, 420);
+        if (!successDialog) {
+            console.warn('[Temu助手] 未找到创建成功弹层');
+            return false;
+        }
+
+        const btn = await waitForStableElement(() => {
+            return [...successDialog.querySelectorAll('button, [role="button"], a, span, div')]
+                .filter((el) => {
+                    const text = clean(el.innerText || el.textContent || '');
+                    if (text !== '继续新建商品' && text !== '继续新建') return false;
+                    const rect = el.getBoundingClientRect();
+                    const style = window.getComputedStyle(el);
+                    return style.display !== 'none'
+                        && style.visibility !== 'hidden'
+                        && rect.width > 0
+                        && rect.height > 0;
+                })
+                .map((el) => el.closest('button, a') || el)
+                .at(0) || null;
+        }, 10000, 120, 420);
+        if (!btn) {
+            console.warn('[Temu助手] 未找到继续新建商品按钮');
+            return false;
+        }
+
+        if (typeof btn.click === 'function') btn.click();
+        else click(btn);
+        await wait(T.MED);
+        return true;
+    }
+
+    function findSkuBatchSectionRoot() {
+        return document.querySelector('.product-sku_skuTableContainer__sX1e0')
+            || [...document.querySelectorAll('div, section, form, article')]
+                .find((el) => {
+                    const text = clean(el.innerText || '').replace(/\s+/g, '');
+                    return text.includes('SKU信息') && text.includes('批量填写');
+                }) || null;
+    }
+
+    function findSkuBatchTable() {
+        return document.querySelector('.product-sku_skuTableContainer__sX1e0 table.performance-table_performanceTable__dwfgW')
+            || findSkuBatchSectionRoot()?.querySelector('table.performance-table_performanceTable__dwfgW')
+            || null;
+    }
+
+    function findSelectInputIn(root) {
+        return root?.querySelector('input[data-testid="beast-core-select-htmlInput"]') || null;
+    }
+
+    async function pickSelectValueIn(root, label) {
+        if (isBlankValue(label)) return false;
+        const input = findSelectInputIn(root);
+        const ctrl = getCtrl(input);
+        if (ctrl && pickByLabel(ctrl, label)) {
+            await wait(T.SHORT);
+            return true;
+        }
+
+        const trigger = root?.querySelector('[class*="ST_outerWrapper"], [data-testid="beast-core-select"]') || root;
+        if (!trigger) return false;
+        click(trigger);
+        await wait(T.SHORT);
+        return await pickOptionExact(label);
+    }
+
+    async function pickPackModeValueIn(root, label) {
+        if (isBlankValue(label)) return false;
+        const trigger = root?.querySelector('[class*="ST_outerWrapper"], [data-testid="beast-core-select"]') || root;
+        if (!trigger) return false;
+        click(trigger);
+        await wait(T.SHORT);
+
+        const popup = [...document.querySelectorAll('[role="listbox"], .ST_dropdownPanel_5-120-1, .beast-select-dropdown, .ST_popupWrapper_5-120-1, [class*="ST_popup"]')]
+            .filter((el) => {
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            })
+            .reverse()
+            .find((el) => {
+                const text = clean(el.innerText || '');
+                return text.includes('是独立包装') || text.includes('不是独立包装');
+            });
+        if (!popup) return false;
+
+        const option = [...popup.querySelectorAll('[role="option"], li, .beast-select-item-option-content, .ST_item_5-120-1')]
+            .find((el) => clean(el.innerText) === label || clean(el.innerText).includes(label));
+        if (!option) return false;
+        click(option);
+        await wait(T.SHORT);
+        return true;
+    }
+
+    function findPackModeRootInRow(row) {
+        const direct = row.querySelector('[id*=".productSkuMultiPack.packIncludeInfo"]');
+        if (direct) return direct;
+
+        const categoryItems = [...row.querySelectorAll('.sku-category_formItem__iqG7r [data-testid="beast-core-form-item"]')];
+        if (categoryItems.length >= 3) return categoryItems[2];
+
+        return [...row.querySelectorAll('[data-testid="beast-core-form-item"]')].find((el) => {
+            const text = clean(el.innerText || '');
+            return text.includes('请选择独立包装') || text.includes('不是独立包装') || text.includes('独立包装');
+        }) || null;
+    }
+
+    function findModelNameInRow(row) {
+        const rowText = clean(row?.innerText || '');
+        return getParentSpec2ModelNames().find((name) => rowText.includes(name)) || '';
+    }
+
+    function listPackageRootsInRow(row) {
+        const supplierRoot = row.querySelector('[id$=".supplierPrice"]');
+        const baseId = (supplierRoot?.id || '').replace(/\.supplierPrice$/, '');
+        const selector = baseId ? `[id^="${baseId}.packageInventoryList["]` : '[id*=".packageInventoryList["]';
+        return [...document.querySelectorAll(selector)]
+            .sort((a, b) => {
+                const ai = Number((a.id.match(/\[(\d+)\]/) || [])[1] || 0);
+                const bi = Number((b.id.match(/\[(\d+)\]/) || [])[1] || 0);
+                return ai - bi;
+            });
+    }
+
+    async function clickPackageAddInRow(row) {
+        const roots = listPackageRootsInRow(row);
+        const anchorRoot = roots[roots.length - 1] || row;
+        const packageCell = anchorRoot.closest('td') || anchorRoot.parentElement || row;
+        const btn = [...packageCell.querySelectorAll('button, a, span, div')]
+            .find((el) => {
+                const text = clean(el.innerText || el.textContent || '');
+                return text === '+ 添加' || text.includes('+ 添加') || text.includes('添加');
+            })
+            || [...packageCell.querySelectorAll('a[class*="BTN_outerWrapperLink"], button[class*="BTN_textPrimary"], a[class*="BTN_textPrimary"]')].at(-1)
+            || null;
+        if (!btn) return false;
+
+        const target = btn.closest('button, a') || btn;
+        if (typeof target.click === 'function') target.click();
+        else click(target);
+        await wait(SKU_TIMING.packageAddMs ?? T.MED);
+        return true;
+    }
+
+    async function clickConfirmIfVisible() {
+        const confirm = [...document.querySelectorAll('button, [role="button"]')]
+            .filter((el) => {
+                const text = clean(el.innerText || el.textContent || '');
+                if (text !== '确认') return false;
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+            })
+            .sort((a, b) => {
+                const ar = a.getBoundingClientRect();
+                const br = b.getBoundingClientRect();
+                return (br.top - ar.top) || (br.left - ar.left);
+            })[0];
+        if (!confirm) return false;
+        const target = confirm.closest('button') || confirm;
+        if (typeof target.click === 'function') target.click();
+        click(target);
+        await wait(SKU_TIMING.packageConfirmMs ?? T.MED);
+        return true;
+    }
+
+    async function ensurePackageRootsCount(row, expectedCount) {
+        let roots = listPackageRootsInRow(row);
+        const addTimes = Math.max(0, expectedCount - 1);
+        for (let i = 0; i < addTimes; i++) {
+            const beforeCount = roots.length;
+            const ok = await clickPackageAddInRow(row);
+            if (!ok) break;
+
+            const start = Date.now();
+            while (Date.now() - start < 3000) {
+                roots = listPackageRootsInRow(row);
+                if (roots.length > beforeCount) break;
+                await wait(SKU_TIMING.packagePollMs ?? T.SHORT);
+            }
+            if (roots.length <= beforeCount) break;
+        }
+        return listPackageRootsInRow(row);
+    }
+
+    async function fillPackageInventoryInRow(row, modelName) {
+        const items = CONFIG.sku.packageListByModel?.[modelName]
+            || (Array.isArray(CONFIG.sku.packageList) ? CONFIG.sku.packageList : []);
+        if (!items.length) return;
+
+        const roots = await ensurePackageRootsCount(row, items.length);
+        for (let i = 0; i < items.length; i++) {
+            const root = roots[i];
+            if (!root) continue;
+
+            const selectWrapper = root.querySelector('[class*="ST_outerWrapper"], [data-testid="beast-core-select"]') || root;
+            const selectInput = root.querySelector('input[data-testid="beast-core-select-htmlInput"]');
+            let ok = false;
+
+            if (selectWrapper) {
+                click(selectWrapper);
+                await wait(T.SHORT);
+            }
+            if (selectInput) {
+                setReactValue(selectInput, items[i]);
+                await wait(T.SHORT);
+                ok = await pickOptionExact(items[i]);
+            }
+            if (!ok) ok = await pickSelectValueIn(root, items[i]);
+            await clickConfirmIfVisible();
+
+            const countInput = root.querySelector('input[data-testid="beast-core-inputNumber-htmlInput"], input[placeholder="数量"], input[placeholder="请输入"]');
+            if (countInput && !countInput.disabled && !countInput.readOnly && !isBlankValue(CONFIG.sku.packageItemCount)) {
+                setVal(countInput, CONFIG.sku.packageItemCount);
+                await ensureInputValue(countInput, CONFIG.sku.packageItemCount);
+                await wait(SKU_TIMING.packageCountMs ?? T.MICRO);
+            }
+        }
+    }
+
+    async function fillSkuBatchTable() {
+        const table = findSkuBatchTable();
+        if (!table) return false;
+
+        const rows = [...table.querySelectorAll('tbody tr')].filter((row) => row.querySelector('[id$=".supplierPrice"]'));
+        if (!rows.length) return false;
+
+        for (const row of rows) {
+            const modelName = findModelNameInRow(row);
+            const declarePrice = CONFIG.sku.declarePriceByModel?.[modelName] || CONFIG.sku.declarePrice || '';
+            const singleItemCount = CONFIG.sku.singleItemCountByModel?.[modelName] || CONFIG.sku.singleItemCount || '';
+            const suggestPrice = CONFIG.sku.suggestPriceByModel?.[modelName] || CONFIG.sku.suggestPrice || '';
+
+            const declareRoot = row.querySelector('[id$=".supplierPrice"]');
+            const declareInput = declareRoot?.querySelector('input[placeholder="请输入"]');
+            if (declareInput && !declareInput.disabled && !declareInput.readOnly && !isBlankValue(declarePrice)) {
+                setVal(declareInput, declarePrice);
+                await ensureInputValue(declareInput, declarePrice);
+                await wait(SKU_TIMING.rowDeclareMs ?? T.MICRO);
+            }
+
+            const skuClassRoot = row.querySelector('[id*=".productSkuMultiPack.skuClassification"]');
+            if (skuClassRoot && !isBlankValue(CONFIG.sku.skuClassLabel)) {
+                await pickSelectValueIn(skuClassRoot, CONFIG.sku.skuClassLabel);
+                await wait(SKU_TIMING.rowSkuClassMs ?? T.SHORT);
+            }
+
+            const countRoot = row.querySelector('[id*=".productSkuMultiPack.numberOfInfo"]');
+            const countInput = countRoot?.querySelector('input[data-testid="beast-core-inputNumber-htmlInput"], input[placeholder="请输入"]');
+            if (countInput && !countInput.disabled && !countInput.readOnly && !isBlankValue(singleItemCount)) {
+                setVal(countInput, singleItemCount);
+                await ensureInputValue(countInput, singleItemCount);
+                await wait(SKU_TIMING.rowCountMs ?? T.MICRO);
+            }
+
+            const packModeRoot = findPackModeRootInRow(row);
+            if (packModeRoot && !isBlankValue(CONFIG.sku.packMode)) {
+                await pickPackModeValueIn(packModeRoot, CONFIG.sku.packMode)
+                    || await pickSelectValueIn(packModeRoot, CONFIG.sku.packMode);
+                await wait(SKU_TIMING.rowPackModeMs ?? T.SHORT);
+            }
+
+            await fillPackageInventoryInRow(row, modelName);
+
+            const suggestRoot = row.querySelector('[id$=".suggestSalesPrice"]');
+            const suggestInput = suggestRoot?.querySelector('input[data-testid="beast-core-input-htmlInput"], input[data-testid="beast-core-inputNumber-htmlInput"], input[placeholder="请输入"]');
+            if (suggestInput && !suggestInput.disabled && !suggestInput.readOnly && !isBlankValue(suggestPrice)) {
+                setVal(suggestInput, suggestPrice);
+                await ensureInputValue(suggestInput, suggestPrice);
+                await wait(SKU_TIMING.rowSuggestMs ?? T.SHORT);
+            }
+
+            const selectWrappers = suggestRoot ? [...suggestRoot.querySelectorAll('[class*="ST_outerWrapper"], [data-testid="beast-core-select"]')] : [];
+            const currencyRoot = selectWrappers[selectWrappers.length - 1] || null;
+            if (currencyRoot && !isBlankValue(CONFIG.sku.currency)) {
+                await pickSelectValueIn(currencyRoot, CONFIG.sku.currency);
+                await wait(SKU_TIMING.rowCurrencyMs ?? T.MICRO);
+            }
+        }
+
+        return true;
+    }
+
     async function fillSkuBlock() {
+        if (isBlankValue(CONFIG.sku?.declarePrice)
+            && isBlankValue(CONFIG.sku?.skuTypeId)
+            && isBlankValue(CONFIG.sku?.currency)
+            && isBlankValue(CONFIG.sku?.suggestPrice)
+            && isBlankValue(CONFIG.sku?.cargoNo)
+            && !hasAdvancedSkuConfig()) {
+            return;
+        }
+
+        if (hasAdvancedSkuConfig()) {
+            const skuBatchFilled = await fillSkuBatchTable();
+            if (skuBatchFilled) {
+                const cargoEl = findInput('货号');
+                const cargoNo = isBlankValue(CONFIG.sku.cargoNo) ? STATE.modelText : CONFIG.sku.cargoNo;
+                if (cargoEl && !isBlankValue(cargoNo)) {
+                    setVal(cargoEl, cargoNo);
+                    await ensureInputValue(cargoEl, cargoNo);
+                    await wait(SKU_TIMING.cargoMs ?? T.SHORT);
+                }
+                return;
+            }
+        }
+
         const allInputs = [...document.querySelectorAll('input, textarea')];
         const headerEl = allInputs.find((el) => el.placeholder === '申报价格' && el.readOnly);
 
@@ -615,10 +2256,11 @@
                 && ['text', ''].includes(el.type)
                 && !getCtrl(el)?.options?.length
         );
-        if (declareEl) {
+        if (declareEl && !isBlankValue(CONFIG.sku.declarePrice)) {
             setVal(declareEl, CONFIG.sku.declarePrice);
-            await wait(100);
-        } else {
+            await ensureInputValue(declareEl, CONFIG.sku.declarePrice);
+            await wait(SKU_TIMING.cargoMs ?? T.SHORT);
+        } else if (!isBlankValue(CONFIG.sku.declarePrice)) {
             console.warn('[Temu助手] 未找到申报价格输入');
         }
 
@@ -626,10 +2268,10 @@
             const ctrl = getCtrl(el);
             return ctrl?.options?.some((o) => o.value === 1 || o.value === '1');
         });
-        if (skuTypeEl) {
+        if (skuTypeEl && !isBlankValue(CONFIG.sku.skuTypeId)) {
             pickById(getCtrl(skuTypeEl), CONFIG.sku.skuTypeId);
             await wait(T.SHORT);
-        } else {
+        } else if (!isBlankValue(CONFIG.sku.skuTypeId)) {
             console.warn('[Temu助手] 未找到 SKU 分类选择器');
         }
 
@@ -637,14 +2279,14 @@
             const ctrl = getCtrl(el);
             return ctrl?.options?.length >= 50;
         });
-        if (currencyEl) {
+        if (currencyEl && !isBlankValue(CONFIG.sku.currency)) {
             const ctrl = getCtrl(currencyEl);
             const cnOpt = ctrl.options.find((o) => String(o.value) === CONFIG.sku.currency);
             if (cnOpt) {
                 ctrl.onChange(cnOpt.value, cnOpt);
                 await wait(T.SHORT);
             }
-        } else {
+        } else if (!isBlankValue(CONFIG.sku.currency)) {
             console.warn('[Temu助手] 未找到货币选择器');
         }
 
@@ -654,99 +2296,191 @@
                 && !getCtrl(el)?.options?.length
         );
         const suggestEl = priceInputs[1] || null;
-        if (suggestEl) {
+        if (suggestEl && !isBlankValue(CONFIG.sku.suggestPrice)) {
             setVal(suggestEl, CONFIG.sku.suggestPrice);
-            await wait(100);
-        } else {
+            await ensureInputValue(suggestEl, CONFIG.sku.suggestPrice);
+            await wait(SKU_TIMING.cargoMs ?? T.SHORT);
+        } else if (!isBlankValue(CONFIG.sku.suggestPrice)) {
             console.warn('[Temu助手] 未找到建议零售价输入');
         }
 
         const cargoEl = findInput('货号');
-        if (cargoEl) {
-            setVal(cargoEl, CONFIG.sku.cargoNo);
-            await wait(100);
-        } else {
+        const cargoNo = isBlankValue(CONFIG.sku.cargoNo) ? STATE.modelText : CONFIG.sku.cargoNo;
+        if (cargoEl && !isBlankValue(cargoNo)) {
+            setVal(cargoEl, cargoNo);
+            await ensureInputValue(cargoEl, cargoNo);
+            await wait(SKU_TIMING.cargoMs ?? T.SHORT);
+        } else if (!isBlankValue(cargoNo)) {
             console.warn('[Temu助手] 未找到货号输入');
         }
     }
 
     const STEPS = [
         {
+            key: 'fillAttributes',
             name: '属性下拉',
             fn: async () => {
-                for (const [name, val] of CONFIG.queue) await selectDropdown(name, val);
+                for (const [name, val] of (Array.isArray(CONFIG.queue) ? CONFIG.queue : [])) {
+                    if (isBlankValue(name) || isBlankValue(val)) continue;
+                    await selectDropdown(name, val);
+                }
             }
         },
-        { name: '货源省份', fn: () => selectProvince() },
-        { name: '父规格', fn: () => fillParentSpecs() },
-        { name: '商品名称', fn: () => fillProductName() },
-        { name: '等待规格生成', fn: () => wait(T.SPEC) },
-        { name: '尺码表', fn: () => fillSizeChart() },
-        { name: '尺寸重量', fn: () => fillDimensions() },
-        { name: '敏感属性', fn: async () => { await selectSensitiveNo(); await wait(200); } },
-        { name: '批量填写', fn: async () => { await clickBatchFill(); } },
-        { name: 'SKU 填写', fn: () => fillSkuBlock() }
+        { key: 'fillProvince', name: '货源省份', fn: () => selectProvince() },
+        { key: 'fillParentSpecs', name: '父规格', fn: () => fillParentSpecs() },
+        { key: 'fillProductName', name: '商品名称', fn: () => fillProductName() },
+        { key: 'waitSpecGeneration', name: '等待规格生成', fn: () => wait(PARENT_SPEC_TIMING.generationWaitMs ?? T.SPEC) },
+        { key: 'fillSizeChart', name: '尺码表', fn: () => fillSizeChart() },
+        { key: 'fillDimensions', name: '尺寸重量', fn: () => fillDimensions() },
+        { key: 'fillSensitiveAttr', name: '敏感属性', fn: async () => { await selectSensitiveNo(); await wait(SKU_TIMING.sensitiveAfterMs ?? T.SHORT); } },
+        { key: 'clickBatchFill', name: '批量填写', fn: async () => { await clickBatchFill(); } },
+        { key: 'fillSkuBlock', name: 'SKU 填写', fn: () => fillSkuBlock() }
     ];
+
+    function getActiveSteps() {
+        return STEPS.filter((step) => isFeatureOn(step.key));
+    }
+
+    async function runSingleCycle(label, cycleIndex = 0) {
+        if (isFeatureOn('selectCategory') && isCategoryCreatePage()) {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 选择商品分类` : '选择商品分类';
+            await selectConfiguredCategory4();
+        }
+
+        if (EXCEL_SOURCE.enabled !== false) {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 读取 Excel` : '读取 Excel';
+            await hydrateSourceInputFromExcel();
+        }
+
+        readPanelData();
+
+        const activeSteps = getActiveSteps();
+        for (const [i, step] of activeSteps.entries()) {
+            label.textContent = cycleIndex > 0
+                ? `${cycleIndex + 1} ${i + 1}/${activeSteps.length} ${step.name}`
+                : `${i + 1}/${activeSteps.length} ${step.name}`;
+            await step.fn();
+        }
+
+        if (isFeatureOn('extraSkuFill') && typeof window.__TEMU_SKU_RUNFILL__ === 'function') {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 附加 1/2 SKU脚本` : '附加 1/2 SKU脚本';
+            await window.__TEMU_SKU_RUNFILL__();
+        }
+
+        if (isFeatureOn('imageUpload') && typeof window.__TEMU_UPLOAD_RUN__ === 'function') {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 附加 2/2 图片脚本` : '附加 2/2 图片脚本';
+            await window.__TEMU_UPLOAD_RUN__(STATE.modelText);
+        }
+
+        if (isFeatureOn('complianceAgreement')) {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 勾选合规声明` : '勾选合规声明';
+            await clickComplianceAgreement();
+        }
+
+        if (isFeatureOn('clickCreate')) {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 点击创建` : '点击创建';
+            await clickCreateButtonStable2();
+        }
+
+        if (isFeatureOn('continueCreate')) {
+            label.textContent = cycleIndex > 0 ? `${cycleIndex + 1} 继续新建商品` : '继续新建商品';
+            await clickContinueCreateButtonStable2();
+        }
+    }
 
     async function run(btn) {
         if (btn.dataset.running === 'true') return;
-
-        readPanelData();
 
         btn.dataset.running = 'true';
         const label = btn.querySelector('.temu-label');
         const orig = label.textContent;
 
         try {
-            for (const [i, step] of STEPS.entries()) {
-                label.textContent = `${i + 1}/${STEPS.length} ${step.name}`;
-                await step.fn();
+            if (isBatchMode() && EXCEL_SOURCE.enabled !== false) {
+                if (!isFeatureOn('clickCreate') || !isFeatureOn('continueCreate')) {
+                    throw new Error('批量模式需要开启“点击创建”和“继续新建商品”');
+                }
+                setBatchRunningState(true);
+            } else {
+                setBatchRunningState(false);
             }
 
-            if (typeof window.__TEMU_SKU_RUNFILL__ === 'function') {
-                label.textContent = `附加 2/2 SKU脚本`;
-                await window.__TEMU_SKU_RUNFILL__();
+            if ((isFeatureOn('uploadPrepare') || EXCEL_SOURCE.enabled !== false) && typeof window.__TEMU_UPLOAD_PREPARE__ === 'function') {
+                label.textContent = '预授权目录';
+                await window.__TEMU_UPLOAD_PREPARE__();
             }
 
+            await runSingleCycle(label, 0);
             btn.style.setProperty('--bg', '#4caf50');
-            label.textContent = '完成 ✓';
+            label.textContent = isBatchMode() ? '本条完成，等待下一页继续' : '完成 ✓';
         } catch (e) {
-            console.error('[Temu助手]', e);
-            btn.style.setProperty('--bg', '#f44336');
-            label.textContent = '出错 ✗';
-            alert(e.message || '执行失败');
+            if (isExcelDoneError(e)) {
+                setBatchRunningState(false);
+                btn.style.setProperty('--bg', '#4caf50');
+                label.textContent = 'Excel 已读完';
+            } else {
+                console.error('[Temu助手]', e);
+                btn.style.setProperty('--bg', '#f44336');
+                label.textContent = '出错 ✗';
+                alert(e.message || '执行失败');
+            }
         }
 
-        setTimeout(() => {
-            btn.dataset.running = 'false';
-            btn.style.setProperty('--bg', 'rgba(255,87,34,.9)');
-            label.textContent = orig;
-        }, 2200);
+        const shouldResetSoon = !isBatchMode() || !isBatchRunningState();
+        if (shouldResetSoon) {
+            setTimeout(() => {
+                btn.dataset.running = 'false';
+                btn.style.setProperty('--bg', 'rgba(255,87,34,.9)');
+                label.textContent = orig;
+            }, 2200);
+        }
     }
 
     function injectUI() {
         if (document.getElementById('temu-v28-panel')) return;
+        const ui = getUiConfig();
 
         const style = document.createElement('style');
         style.textContent = `
             #temu-v28-panel {
                 position: fixed;
-                left: 15px;
-                top: 15px;
+                left: ${ui.panelLeft}px;
+                top: ${ui.panelTop}px;
                 z-index: 100000;
-                width: 286px;
+                width: ${ui.panelWidth}px;
                 background: rgba(255,255,255,.96);
                 border: 1px solid rgba(0,0,0,.12);
-                border-radius: 12px;
+                border-radius: ${ui.borderRadius}px;
                 box-shadow: 0 8px 22px rgba(0,0,0,.15);
-                padding: 8px 10px 10px;
+                padding: ${ui.panelPadding};
                 font: 12px/1.3 sans-serif;
                 color: #222;
                 user-select: none;
             }
+            #temu-v28-tools {
+                display: flex;
+                justify-content: flex-end;
+                margin-bottom: 6px;
+            }
+            #temu-v28-settings {
+                width: 20px;
+                height: 20px;
+                padding: 0;
+                border: 1px solid rgba(0,0,0,.14);
+                border-radius: 999px;
+                background: rgba(255,255,255,.96);
+                color: #666;
+                font: 12px/1 sans-serif;
+                cursor: pointer;
+            }
+            #temu-v28-settings:hover {
+                background: rgba(255,87,34,.06);
+                color: #ff5722;
+                border-color: rgba(255,87,34,.28);
+            }
             #temu-v28-dragbar {
-                width: 44px;
-                height: 4px;
+                width: ${ui.dragbarWidth}px;
+                height: ${ui.dragbarHeight}px;
                 margin: 0 auto 8px;
                 border-radius: 999px;
                 background: rgba(0,0,0,.18);
@@ -755,10 +2489,10 @@
             #temu-onekey-source {
                 width: 100%;
                 box-sizing: border-box;
-                height: 30px;
+                height: ${ui.inputHeight}px;
                 border: 1px solid #d9d9d9;
-                border-radius: 8px;
-                padding: 5px 10px;
+                border-radius: ${ui.controlRadius}px;
+                padding: ${ui.inputPadding};
                 outline: none;
                 font: 12px/1.1 monospace;
                 color: #222;
@@ -771,9 +2505,9 @@
             #temu-v28-btn {
                 margin-top: 8px;
                 width: 100%;
-                padding: 8px 12px;
+                padding: ${ui.buttonPadding};
                 border: 0;
-                border-radius: 8px;
+                border-radius: ${ui.controlRadius}px;
                 background: rgba(255,87,34,.95);
                 color: #fff;
                 font: bold 13px/1 sans-serif;
@@ -783,15 +2517,32 @@
             }
             #temu-v28-btn:hover { opacity: .88; }
             #temu-v28-btn[data-running="true"] { opacity: .92; cursor: wait; }
+            #temu-v28-reset {
+                margin-top: 6px;
+                width: 100%;
+                padding: 6px 8px;
+                border: 1px solid rgba(255,87,34,.28);
+                border-radius: ${ui.controlRadius}px;
+                background: rgba(255,255,255,.96);
+                color: #ff5722;
+                font: 12px/1 sans-serif;
+                cursor: pointer;
+                user-select: none;
+            }
+            #temu-v28-reset:hover { background: rgba(255,87,34,.06); }
         `;
         document.head.appendChild(style);
 
         const panel = document.createElement('div');
         panel.id = 'temu-v28-panel';
         panel.innerHTML = `
+            <div id="temu-v28-tools">
+                <button id="temu-v28-settings" type="button" title="重新选择授权目录">⚙</button>
+            </div>
             <div id="temu-v28-dragbar"></div>
-            <input id="temu-onekey-source" type="text" placeholder="型号 商品名称" value="${STATE.modelText} ${STATE.productNameText}" />
-            <button id="temu-v28-btn" type="button" data-running="false"><span class="temu-label">一键成品</span></button>
+            <input id="temu-onekey-source" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-form-type="other" data-lpignore="true" data-1p-ignore="true" placeholder="型号 商品名称" value="${STATE.modelText} ${STATE.productNameText}" />
+            <button id="temu-v28-btn" type="button" data-running="false"><span class="temu-label">= V =</span></button>
+            <button id="temu-v28-reset" type="button">清空 Excel 进度</button>
         `;
 
         document.body.appendChild(panel);
@@ -830,7 +2581,48 @@
         window.addEventListener('pointerup', stopDrag);
 
         const btn = panel.querySelector('#temu-v28-btn');
+        const settingsBtn = panel.querySelector('#temu-v28-settings');
         btn.addEventListener('click', () => run(btn));
+        const resetBtn = panel.querySelector('#temu-v28-reset');
+        const sourceInput = panel.querySelector('#temu-onekey-source');
+        hardenSourceInput(sourceInput);
+        settingsBtn.addEventListener('click', async () => {
+            if (typeof window.__TEMU_UPLOAD_REPICK_ROOT__ !== 'function') return;
+            const oldText = settingsBtn.textContent;
+            settingsBtn.disabled = true;
+            settingsBtn.textContent = '…';
+            try {
+                await window.__TEMU_UPLOAD_REPICK_ROOT__();
+                settingsBtn.textContent = '✓';
+            } catch (e) {
+                console.error('[Temu鍔╂墜] 閲嶆柊閫夋嫨鎺堟潈鐩綍澶辫触', e);
+                settingsBtn.textContent = '!';
+                alert(e?.message || '閲嶆柊閫夋嫨鎺堟潈鐩綍澶辫触');
+            } finally {
+                setTimeout(() => {
+                    settingsBtn.disabled = false;
+                    settingsBtn.textContent = oldText;
+                }, 1200);
+            }
+        });
+        resetBtn.addEventListener('click', () => {
+            clearExcelRuntimeState();
+            const input = document.getElementById('temu-onekey-source');
+            if (input) input.value = '';
+            resetBtn.textContent = '已清空';
+            setTimeout(() => {
+                resetBtn.textContent = '清空 Excel 进度';
+            }, 1600);
+        });
+
+        if (isBatchMode() && RUN_CONTROL.resumeOnReload !== false && isBatchRunningState()) {
+            btn.dataset.running = 'queued';
+            const delayMs = Math.max(0, Number(RUN_CONTROL.autoResumeDelayMs || 1200));
+            setTimeout(() => {
+                if (btn.dataset.running === 'true') return;
+                run(btn);
+            }, delayMs);
+        }
     }
 
     injectUI();
@@ -842,17 +2634,6 @@
 
     (function () {
         'use strict';
-
-        const CONFIG = {
-            declaredPrice: '27',
-            retailPrice: '159',
-            retailCurrency: 'CNY',
-            skuClass: '单品',
-            maxEdge: '31',
-            midEdge: '18',
-            minEdge: '1',
-            weight: '120',
-        };
 
         const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -902,13 +2683,14 @@
 
         async function selectOption(trigger, optionText) {
             if (!trigger) return false;
+            const TIMING = { ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().SKU_FILL_TIMING) || {}) };
             fastClick(trigger);
-            await wait(250);
+            await wait(TIMING.selectOpenMs ?? 250);
             const opts = Array.from(document.querySelectorAll('.beast-select-item-option-content, [role="option"], li'));
             const hit = opts.find(o => o.innerText?.trim() === optionText) || opts.find(o => o.innerText?.includes(optionText));
             if (hit) {
                 fastClick(hit);
-                await wait(100);
+                await wait(TIMING.selectDoneMs ?? 100);
                 return true;
             }
             return false;
@@ -916,12 +2698,19 @@
 
         async function runFill() {
             try {
+                const CONFIG = {
+                    ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().SKU_FILL) || {})
+                };
+
                 const swLabel = Array.from(document.querySelectorAll('span')).find(el => el.innerText?.includes('敏感属性') && !el.closest('[class*="batch"]'));
                 if (swLabel) {
+                    const TIMING = {
+                        ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().SKU_FILL_TIMING) || {})
+                    };
                     const sw = swLabel.closest('.Form_item_container, .Form_item_5-120-1')?.querySelector('.beast-switch');
                     if (sw && !sw.classList.contains('beast-switch-checked')) {
                         fastClick(sw);
-                        await wait(350);
+                        await wait(TIMING.sensitiveSwitchMs ?? 350);
                     }
                     const radioNo = Array.from(document.querySelectorAll('.beast-radio-group label')).find(r => r.innerText?.trim() === '否');
                     if (radioNo) fastClick(radioNo);
@@ -956,4 +2745,939 @@
         window.__TEMU_SKU_RUNFILL__ = runFill;
     })();
 
+})();
+
+
+// ==UserScript==
+// @name         Temu 商品素材图上传 3.1x
+// @namespace    http://tampermonkey.net/
+// @version      0.4.1
+// @description  上传商品素材图和外包装图片：输入货号，自动把该货号文件夹内全部图片上传到“商品素材图 -> 素材中心 -> 本地上传”，并把最后一张图上传到外包装图片。
+// @author       Assistant
+// @match        *://agentseller.temu.com/goods/edit*
+// @match        *://agentseller.temu.com/goods/add*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp']);
+    const ROOT_KEY = 'temu_material_root_dir_v1';
+    const ROOT_HINT = 'C:\\Users\\1\\Desktop\\新建文件夹 (2)\\NYZX包\\11111';
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
+
+        function getImageTimingConfig() {
+            return {
+                ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().IMAGE_TIMING) || {})
+            };
+        }
+
+        function getImageTextConfig() {
+            return {
+                ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().IMAGE_TEXT) || {})
+            };
+        }
+
+        function getExcelSourceConfig() {
+            return {
+                ...((window.__TEMU_GET_UNIFIED_CONFIG__?.().EXCEL_SOURCE) || {})
+            };
+        }
+
+        function getPreviewUploadConfig() {
+            return window.__TEMU_GET_MAIN_SCRIPT_CONFIG__?.().imageUpload?.preview || {};
+        }
+
+        function getCarouselUploadConfig() {
+            return window.__TEMU_GET_MAIN_SCRIPT_CONFIG__?.().imageUpload?.carousel || {};
+        }
+
+    function isVisible(el) {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    }
+
+    function click(el) {
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const rect = el.getBoundingClientRect();
+        const shared = {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+        };
+        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((type) => {
+            el.dispatchEvent(type.startsWith('pointer')
+                ? new PointerEvent(type, { ...shared, pointerType: 'mouse' })
+                : new MouseEvent(type, shared));
+        });
+    }
+
+    function setFiles(input, files) {
+        const dt = new DataTransfer();
+        for (const file of files) dt.items.add(file);
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function compareFileNames(a, b) {
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    async function pickImagesFromDir(dirHandle) {
+        const files = [];
+        for await (const [name, handle] of dirHandle.entries()) {
+            if (handle.kind !== 'file') continue;
+            const dot = name.lastIndexOf('.');
+            const ext = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+            if (!IMAGE_EXTS.has(ext)) continue;
+            files.push(await handle.getFile());
+        }
+        files.sort(compareFileNames);
+        return files;
+    }
+
+    async function openDb() {
+        return await new Promise((resolve, reject) => {
+            const req = indexedDB.open('temu-material-root-db', 1);
+            req.onupgradeneeded = () => {
+                req.result.createObjectStore('kv');
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function saveRootHandle(handle) {
+        try {
+            const db = await openDb();
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put(handle, ROOT_KEY);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+        } catch (e) {
+            console.warn('[Temu素材图] 保存根目录句柄失败', e);
+        }
+    }
+
+    async function loadRootHandle() {
+        try {
+            const db = await openDb();
+            const handle = await new Promise((resolve, reject) => {
+                const tx = db.transaction('kv', 'readonly');
+                const req = tx.objectStore('kv').get(ROOT_KEY);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            if (!handle) return null;
+            if (handle.queryPermission && (await handle.queryPermission({ mode: 'read' })) !== 'granted') {
+                return null;
+            }
+            return handle;
+        } catch {
+            return null;
+        }
+    }
+
+    async function ensureRootHandle() {
+        const stored = await loadRootHandle();
+        if (stored) return stored;
+        const handle = await window.showDirectoryPicker({ mode: 'read', startIn: 'documents' });
+        await saveRootHandle(handle);
+        return handle;
+    }
+
+    async function prepareRootHandle() {
+        await ensureRootHandle();
+        return true;
+    }
+
+    async function repickRootHandle() {
+        const handle = await window.showDirectoryPicker({ mode: 'read', startIn: 'documents' });
+        await saveRootHandle(handle);
+        return true;
+    }
+
+    function getExcelProgressKey() {
+        const cfg = getExcelSourceConfig();
+        return `temu_excel_progress_v1::${clean(cfg.fileName || '标题.xlsx')}::${clean(cfg.column || 'A')}`;
+    }
+
+    function clearExcelProgress() {
+        localStorage.removeItem(getExcelProgressKey());
+    }
+
+    function getExcelColumnIndex(columnName) {
+        const text = clean(String(columnName || 'A')).toUpperCase();
+        let value = 0;
+        for (const ch of text) {
+            const code = ch.charCodeAt(0);
+            if (code < 65 || code > 90) continue;
+            value = value * 26 + (code - 64);
+        }
+        return Math.max(0, value - 1);
+    }
+
+    function getExcelColumnName(columnIndex) {
+        let n = Math.max(0, Number(columnIndex) || 0) + 1;
+        let text = '';
+        while (n > 0) {
+            const mod = (n - 1) % 26;
+            text = String.fromCharCode(65 + mod) + text;
+            n = Math.floor((n - 1) / 26);
+        }
+        return text || 'A';
+    }
+
+    function decodeXmlText(xml) {
+        return new DOMParser().parseFromString(xml, 'application/xml');
+    }
+
+    async function inflateRawBytes(uint8) {
+        const stream = new Blob([uint8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    async function unzipXlsxEntries(arrayBuffer) {
+        const bytes = new Uint8Array(arrayBuffer);
+        const view = new DataView(arrayBuffer);
+        const decoder = new TextDecoder('utf-8');
+
+        let eocdOffset = -1;
+        for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+            if (view.getUint32(i, true) === 0x06054b50) {
+                eocdOffset = i;
+                break;
+            }
+        }
+        if (eocdOffset < 0) throw new Error('无法解析 Excel 压缩结构');
+
+        const centralDirectorySize = view.getUint32(eocdOffset + 12, true);
+        const centralDirectoryOffset = view.getUint32(eocdOffset + 16, true);
+        const entries = new Map();
+        let cursor = centralDirectoryOffset;
+        const end = centralDirectoryOffset + centralDirectorySize;
+
+        while (cursor < end) {
+            if (view.getUint32(cursor, true) !== 0x02014b50) break;
+            const compressionMethod = view.getUint16(cursor + 10, true);
+            const compressedSize = view.getUint32(cursor + 20, true);
+            const fileNameLength = view.getUint16(cursor + 28, true);
+            const extraFieldLength = view.getUint16(cursor + 30, true);
+            const fileCommentLength = view.getUint16(cursor + 32, true);
+            const localHeaderOffset = view.getUint32(cursor + 42, true);
+            const fileName = decoder.decode(bytes.slice(cursor + 46, cursor + 46 + fileNameLength));
+
+            if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+                throw new Error(`Excel 条目损坏：${fileName}`);
+            }
+            const localNameLength = view.getUint16(localHeaderOffset + 26, true);
+            const localExtraLength = view.getUint16(localHeaderOffset + 28, true);
+            const dataStart = localHeaderOffset + 30 + localNameLength + localExtraLength;
+            const rawData = bytes.slice(dataStart, dataStart + compressedSize);
+
+            let contentBytes;
+            if (compressionMethod === 0) {
+                contentBytes = rawData;
+            } else if (compressionMethod === 8) {
+                contentBytes = await inflateRawBytes(rawData);
+            } else {
+                throw new Error(`Excel 压缩方式不支持：${compressionMethod}`);
+            }
+
+            entries.set(fileName, decoder.decode(contentBytes));
+            cursor += 46 + fileNameLength + extraFieldLength + fileCommentLength;
+        }
+
+        return entries;
+    }
+
+    function getWorkbookSheetPath(entries, preferredSheetName = '') {
+        const workbookXml = entries.get('xl/workbook.xml');
+        const relsXml = entries.get('xl/_rels/workbook.xml.rels');
+        if (!workbookXml || !relsXml) throw new Error('Excel 缺少工作簿信息');
+
+        const workbookDoc = decodeXmlText(workbookXml);
+        const relsDoc = decodeXmlText(relsXml);
+        const sheets = [...workbookDoc.getElementsByTagName('sheet')];
+        if (!sheets.length) throw new Error('Excel 中没有工作表');
+
+        const targetSheet = clean(preferredSheetName)
+            ? sheets.find((sheet) => clean(sheet.getAttribute('name')) === clean(preferredSheetName))
+            : sheets[0];
+        if (!targetSheet) throw new Error(`未找到工作表：${preferredSheetName}`);
+
+        const relId = targetSheet.getAttribute('r:id') || targetSheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+        const rels = [...relsDoc.getElementsByTagName('Relationship')];
+        const rel = rels.find((item) => item.getAttribute('Id') === relId);
+        if (!rel) throw new Error('Excel 工作表关系丢失');
+        return `xl/${rel.getAttribute('Target').replace(/^\/+/, '')}`;
+    }
+
+    function parseSharedStrings(entries) {
+        const xml = entries.get('xl/sharedStrings.xml');
+        if (!xml) return [];
+        const doc = decodeXmlText(xml);
+        return [...doc.getElementsByTagName('si')].map((si) =>
+            [...si.getElementsByTagName('t')].map((t) => t.textContent || '').join('')
+        );
+    }
+
+    function readWorksheetColumnValues(sheetXml, sharedStrings, columnName) {
+        const doc = decodeXmlText(sheetXml);
+        const rows = [...doc.getElementsByTagName('row')];
+        const values = [];
+
+        for (const row of rows) {
+            const cells = [...row.getElementsByTagName('c')];
+            const hit = cells.find((cell) => {
+                const ref = cell.getAttribute('r') || '';
+                return ref.replace(/\d+/g, '') === columnName;
+            });
+            if (!hit) {
+                values.push('');
+                continue;
+            }
+
+            const type = hit.getAttribute('t') || '';
+            let value = '';
+            if (type === 'inlineStr') {
+                value = [...hit.getElementsByTagName('t')].map((t) => t.textContent || '').join('');
+            } else {
+                const raw = hit.getElementsByTagName('v')[0]?.textContent || '';
+                if (type === 's') value = sharedStrings[Number(raw) || 0] || '';
+                else value = raw;
+            }
+            values.push(clean(value));
+        }
+
+        return values;
+    }
+
+    async function readExcelRowsFromRoot() {
+        const cfg = getExcelSourceConfig();
+        const rootHandle = await ensureRootHandle();
+        const fileHandle = await rootHandle.getFileHandle(cfg.fileName || '标题.xlsx', { create: false });
+        const file = await fileHandle.getFile();
+        const entries = await unzipXlsxEntries(await file.arrayBuffer());
+        const sheetPath = getWorkbookSheetPath(entries, cfg.sheetName || '');
+        const sheetXml = entries.get(sheetPath);
+        if (!sheetXml) throw new Error(`未找到工作表内容：${sheetPath}`);
+        const sharedStrings = parseSharedStrings(entries);
+        const columnIndex = getExcelColumnIndex(cfg.column || 'A');
+        const rows = readWorksheetColumnValues(sheetXml, sharedStrings, getExcelColumnName(columnIndex));
+        const startRowIndex = Math.max(0, Number(cfg.startRow || 1) - 1 + (cfg.skipHeader ? 1 : 0));
+        return rows.slice(startRowIndex).filter(Boolean);
+    }
+
+    async function pickNextExcelSourceLine() {
+        const cfg = getExcelSourceConfig();
+        const rows = await readExcelRowsFromRoot();
+        if (!rows.length) throw new Error(`Excel ${cfg.fileName || '标题.xlsx'} 的 ${cfg.column || 'A'} 列没有可用内容`);
+
+        const progressKey = getExcelProgressKey();
+        let index = 0;
+        if (cfg.rememberProgress !== false) {
+            const raw = localStorage.getItem(progressKey);
+            index = Math.max(0, Number(raw || 0));
+        }
+        if (index >= rows.length) {
+            const error = new Error(`Excel 已读取完：${cfg.fileName || '标题.xlsx'} 共 ${rows.length} 条`);
+            error.code = 'TEMU_EXCEL_DONE';
+            throw error;
+        }
+        const value = rows[index];
+        if (cfg.rememberProgress !== false) {
+            localStorage.setItem(progressKey, String(index + 1));
+        }
+        return value;
+    }
+
+    window.__TEMU_EXCEL_GET_PROGRESS_KEY__ = getExcelProgressKey;
+    window.__TEMU_EXCEL_CLEAR_PROGRESS__ = clearExcelProgress;
+    window.__TEMU_UPLOAD_REPICK_ROOT__ = repickRootHandle;
+
+    async function getSkuImages(sku) {
+        if (!sku) throw new Error('请输入货号');
+        const rootHandle = await ensureRootHandle();
+        const skuDir = await rootHandle.getDirectoryHandle(sku, { create: false });
+        const images = await pickImagesFromDir(skuDir);
+        if (!images.length) throw new Error(`货号文件夹里没有图片：${sku}`);
+        return images;
+    }
+
+    function findFormItem(labelText) {
+        return [...document.querySelectorAll('[class*="Form_itemLabelContent"]')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t === labelText || t.startsWith(labelText);
+            })?.closest('[class*="Form_item_"]') || null;
+    }
+
+    function findMaterialItem() {
+        const imageText = getImageTextConfig();
+        const exact = findFormItem('商品素材图');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes('商品素材图')
+                    && (t.includes(imageText.materialCenterText || '素材中心')
+                        || t.includes(imageText.uploadListText || '上传列表')
+                        || t.includes(imageText.localUploadText || '本地上传'));
+            }) || null;
+    }
+
+    function findCarouselItem() {
+        const exact = findFormItem('商品轮播图');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => clean(el.innerText).includes('商品轮播图')) || null;
+    }
+
+    function findOuterPackagingItem() {
+        const imageText = getImageTextConfig();
+        const exact = findFormItem('商品包装信息');
+        if (exact) return exact;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes('外包装图片') && t.includes(imageText.batchUploadText || '批量上传');
+            }) || null;
+    }
+
+    function findPreviewItem() {
+        const imageText = getImageTextConfig();
+        const exact = document.querySelector('[id$=".previewImgsI18n.common"]');
+        if (exact) return exact;
+        const skuPreviewWrap = document.querySelector('div[class*="sku-preview-img_wrap"]');
+        if (skuPreviewWrap) return skuPreviewWrap.closest('[class*="Form_item_"], td, div') || skuPreviewWrap;
+        return [...document.querySelectorAll('div, section, form, article')]
+            .find((el) => {
+                const t = clean(el.innerText);
+                return t.includes(imageText.materialCenterText || '素材中心') && t.includes('AI 制图');
+            }) || null;
+    }
+
+    function findPreviewEntries() {
+        const table = document.querySelector('.product-sku_skuTableContainer__sX1e0 table.performance-table_performanceTable__dwfgW')
+            || document.querySelector('table.performance-table_performanceTable__dwfgW');
+        if (!table) return [];
+        const rows = [...table.querySelectorAll('tbody tr')];
+        return rows.map((row) => {
+            const previewItem = row.querySelector('[id$=".previewImgsI18n.common"]');
+            if (!previewItem) return null;
+            const cells = [...row.querySelectorAll('td')].map((td) => clean(td.innerText)).filter(Boolean);
+            return {
+                item: previewItem,
+                rowText: clean(row.innerText || ''),
+                cells
+            };
+        }).filter(Boolean);
+    }
+
+    function resolveImageByPick(images, pick) {
+        if (!Array.isArray(images) || !images.length || !pick) return null;
+        const mode = clean(pick.mode || 'fromEnd');
+        const rawIndex = Number(pick.index);
+        const index = Number.isFinite(rawIndex) && rawIndex > 0 ? Math.floor(rawIndex) : 1;
+        if (mode === 'fromStart') {
+            return images[index - 1] || null;
+        }
+        return images[images.length - index] || null;
+    }
+
+    function resolvePreviewRuleForEntry(entry) {
+        const previewConfig = getPreviewUploadConfig();
+        const rules = Array.isArray(previewConfig.rules) ? previewConfig.rules : [];
+        const haystack = [clean(entry?.rowText || ''), ...(entry?.cells || []).map(clean)].filter(Boolean);
+        return rules.find((rule) => {
+            const matchTexts = (Array.isArray(rule?.matchTexts) ? rule.matchTexts : [rule?.matchText])
+                .filter((text) => !isBlankValue(text))
+                .map((text) => clean(text));
+            if (!matchTexts.length) return false;
+            return matchTexts.some((needle) => haystack.some((text) => text.includes(needle)));
+        }) || null;
+    }
+
+    function findUploadTrigger(root) {
+        if (!root) return null;
+        const imageText = getImageTextConfig();
+        return root.querySelector('.upload-trigger_wrapProduct__caAk7, .upload-trigger_wrap__kMsdx')
+            || [...root.querySelectorAll('button, div, span, label, a')].find((el) => {
+                if (!isVisible(el)) return false;
+                const t = clean(el.innerText);
+                return t.includes(imageText.materialCenterText || '素材中心');
+            })
+            || null;
+    }
+
+    function findClickableText(root, texts) {
+        if (!root) return null;
+        const terms = Array.isArray(texts) ? texts : [texts];
+        return [...root.querySelectorAll('button, div, span, label, a')]
+            .find((el) => {
+                if (!isVisible(el)) return false;
+                const t = clean(el.innerText);
+                return terms.some((term) => t === term || t.includes(term));
+            }) || null;
+    }
+
+    function findTopDialogWithText(text) {
+        const dialogs = [...document.querySelectorAll('div, section, form, article')].filter((el) => {
+            const t = clean(el.innerText);
+            return t.includes(text) && isVisible(el);
+        });
+        if (!dialogs.length) return null;
+        return dialogs.sort((a, b) => {
+            const ar = a.getBoundingClientRect();
+            const br = b.getBoundingClientRect();
+            return (br.width * br.height) - (ar.width * ar.height);
+        })[0];
+    }
+
+    async function waitFor(fn, timeoutMs = 10000, stepMs = 120) {
+        const imageTiming = getImageTimingConfig();
+        timeoutMs = timeoutMs || imageTiming.genericTimeoutMs;
+        stepMs = stepMs || imageTiming.shortPollMs;
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const result = fn();
+            if (result) return result;
+            await wait(stepMs);
+        }
+        return null;
+    }
+
+    async function waitForStableResult(fn, timeoutMs = 10000, stepMs = 60, stableMs = 220) {
+        const imageTiming = getImageTimingConfig();
+        timeoutMs = timeoutMs || imageTiming.genericTimeoutMs;
+        stepMs = stepMs || imageTiming.stableStepMs;
+        stableMs = stableMs || imageTiming.listStableMs;
+        const start = Date.now();
+        let stableStart = 0;
+        let lastKey = '';
+        let lastResult = null;
+        while (Date.now() - start < timeoutMs) {
+            const result = fn();
+            if (!result) {
+                stableStart = 0;
+                lastKey = '';
+                lastResult = null;
+                await wait(stepMs);
+                continue;
+            }
+
+            const rect = typeof result.getBoundingClientRect === 'function' ? result.getBoundingClientRect() : null;
+            const key = rect
+                ? `${clean(result.innerText || result.textContent || '')}|${Math.round(rect.left)}|${Math.round(rect.top)}|${Math.round(rect.width)}|${Math.round(rect.height)}`
+                : clean(result.innerText || result.textContent || '');
+
+            if (key !== lastKey) {
+                lastKey = key;
+                lastResult = result;
+                stableStart = Date.now();
+            } else if (Date.now() - stableStart >= stableMs) {
+                return lastResult;
+            }
+
+            await wait(stepMs);
+        }
+        return null;
+    }
+
+    async function ensureMaterialCenterDialog() {
+        const imageText = getImageTextConfig();
+        const dialog = findTopDialogWithText(imageText.materialCenterText || '素材中心')
+            || findTopDialogWithText(imageText.uploadListText || '上传列表')
+            || findTopDialogWithText(imageText.localUploadText || '本地上传');
+        if (!dialog) throw new Error('未找到素材中心弹层');
+        return dialog;
+    }
+
+    async function openMaterialCenterFromGoodsMaterial() {
+        const imageText = getImageTextConfig();
+        const item = findCarouselItem() || findMaterialItem();
+        if (!item) throw new Error('未找到商品轮播图区域');
+
+        const trigger = findUploadTrigger(item) || findClickableText(item, [imageText.materialCenterText || '素材中心', imageText.enterMaterialCenterText || '进入素材中心']);
+        if (!trigger) throw new Error('未找到商品轮播图入口');
+
+        click(trigger.closest('button') || trigger);
+        let dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), getImageTimingConfig().dialogOpenTimeoutMs || 4000);
+        if (!dialog) {
+            click(item);
+            await wait(getImageTimingConfig().retryOpenMs ?? 120);
+            click(trigger.closest('button') || trigger);
+            dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), getImageTimingConfig().dialogRetryTimeoutMs || 8000);
+        }
+        if (!dialog) throw new Error('商品素材图素材中心没有打开');
+        return dialog;
+    }
+
+    async function handleUploadResultDialog(stableMs = getImageTimingConfig().listStableMs) {
+        const imageTiming = getImageTimingConfig();
+        const imageText = getImageTextConfig();
+        const listBtn = await waitForStableResult(() => {
+            const candidates = [...document.querySelectorAll('button, div, span, label, a')];
+            return candidates.find((el) => isVisible(el) && clean(el.innerText) === (imageText.listViewText || '在列表中查看'))
+                || candidates.find((el) => clean(el.innerText) === (imageText.listViewText || '在列表中查看'))
+                || null;
+        }, imageTiming.dialogTimeoutMs, imageTiming.pollStepMs, stableMs);
+        if (listBtn) {
+            click(listBtn.closest('button') || listBtn);
+            await waitFor(() => {
+                const dialog = findTopDialogWithText(imageText.uploadListText || '上传列表') || findTopDialogWithText(imageText.materialCenterText || '素材中心');
+                if (!dialog) return null;
+                const cards = dialog.querySelectorAll('div[class*="cardContainer"]');
+                const confirm = [...dialog.querySelectorAll('button, [role="button"]')]
+                    .find((el) => isVisible(el) && clean(el.innerText || el.textContent || '') === (imageText.confirmText || '确认'));
+                return cards.length || confirm ? dialog : null;
+            }, imageTiming.listReadyTimeoutMs, imageTiming.pollStepMs);
+        }
+    }
+
+    async function waitForPreviewListViewReady(timeoutMs = 8000) {
+        const imageTiming = getImageTimingConfig();
+        const imageText = getImageTextConfig();
+        return await waitFor(() => {
+            const dialog = findTopDialogWithText(imageText.materialCenterText || '素材中心') || findTopDialogWithText(imageText.uploadListText || '上传列表');
+            if (!dialog) return null;
+            const candidates = [...dialog.querySelectorAll('button, div, span, label, a')];
+            return candidates.find((el) => isVisible(el) && clean(el.innerText) === (imageText.listViewText || '在列表中查看'))
+                || candidates.find((el) => clean(el.innerText) === (imageText.listViewText || '在列表中查看'))
+                || null;
+        }, timeoutMs || imageTiming.dialogTimeoutMs, imageTiming.fastPollMs);
+    }
+
+    async function clickConfirmInMaterialCenter(stableMs = getImageTimingConfig().confirmStableMs) {
+        const imageTiming = getImageTimingConfig();
+        const imageText = getImageTextConfig();
+        const confirm = await waitForStableResult(() => {
+            return [...document.querySelectorAll('button, [role="button"]')]
+                .filter((el) => isVisible(el))
+                .map((el) => ({
+                    el,
+                    r: el.getBoundingClientRect(),
+                    text: clean(el.innerText || el.textContent || ''),
+                    disabled: el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled')
+                }))
+                .filter(({ text, r, disabled }) => text === (imageText.confirmText || '确认') && r.width > 60 && r.height > 24 && !disabled)
+                .sort((a, b) => b.r.top - a.r.top)
+                .at(0)?.el
+                || null;
+        }, imageTiming.dialogTimeoutMs, imageTiming.stableStepMs, stableMs);
+
+        if (confirm) {
+            const target = confirm.closest('button') || confirm;
+            if (typeof target.click === 'function') target.click();
+            else click(target);
+            await waitFor(() => !findTopDialogWithText(imageText.materialCenterText || '素材中心') && !findTopDialogWithText(imageText.uploadListText || '上传列表'), imageTiming.listReadyTimeoutMs, imageTiming.shortPollMs);
+            return true;
+        }
+        return false;
+    }
+
+    function baseName(file) {
+        return file.name.replace(/\.[^.]+$/, '');
+    }
+
+    function parseCarouselOrderToken(token) {
+        const text = clean(String(token || '')).toLowerCase();
+        if (!text) return null;
+        const match = text.match(/^(\d+)(?:st|nd|rd|th)?$/);
+        if (!match) return null;
+        const index = Number(match[1]);
+        if (!Number.isFinite(index) || index <= 0) return null;
+        return index - 1;
+    }
+
+    function isCarouselCustomMode() {
+        const carouselConfig = getCarouselUploadConfig();
+        return clean(carouselConfig.mode || 'sequential').toLowerCase() === 'custom';
+    }
+
+    function getCarouselCustomIndexes() {
+        const carouselConfig = getCarouselUploadConfig();
+        const customTokens = Array.isArray(carouselConfig.customOrderTop10) ? carouselConfig.customOrderTop10 : [];
+        const indexes = [];
+        const used = new Set();
+        for (const token of customTokens) {
+            const idx = parseCarouselOrderToken(token);
+            if (idx == null || used.has(idx)) continue;
+            used.add(idx);
+            indexes.push(idx);
+        }
+        return indexes;
+    }
+
+    function buildCarouselOrderFiles(files) {
+        if (!isCarouselCustomMode()) return files;
+
+        const customIndexes = getCarouselCustomIndexes();
+        const picked = [];
+        const used = new Set();
+        for (const idx of customIndexes) {
+            const file = files[idx];
+            if (!file) continue;
+            const key = `${file.name}|${file.size}|${file.lastModified}`;
+            if (used.has(key)) continue;
+            used.add(key);
+            picked.push(file);
+        }
+
+        return picked.length ? picked : files;
+    }
+
+    function findMaterialCardsInDialog(dialog) {
+        return [...dialog.querySelectorAll('div[class*="cardContainer"]')]
+            .filter(isVisible)
+            .map((card) => {
+                const text = clean(card.textContent);
+                const nameEl = [...card.querySelectorAll('div,span,a')].find((el) => {
+                    const t = clean(el.textContent);
+                    return t && !t.includes('裁剪') && !t.includes('美化') && !t.includes('翻译') && /^[A-Za-z0-9_-]+$/.test(t);
+                });
+                return {
+                    card,
+                    text,
+                    name: nameEl ? clean(nameEl.textContent) : ''
+                };
+            })
+            .filter((item) => item.name);
+    }
+
+    function findMatchedMaterialCardsByIndex(cards) {
+        return getCarouselCustomIndexes()
+            .map((idx) => cards[idx] || null)
+            .filter(Boolean);
+    }
+
+    function findMatchedMaterialCards(cards, files) {
+        const targetNames = files.map(baseName);
+        return targetNames
+            .map((name) => cards.find((card) => card.name === name || card.text.includes(name)))
+            .filter(Boolean);
+    }
+
+    async function clearSelectedMaterialCards(cards) {
+        const checkedCards = cards.filter((item) => item.card.className.includes('checked'));
+        for (const item of checkedCards) {
+            click(item.card);
+            await waitFor(
+                () => !item.card.className.includes('checked') ? item.card : null,
+                getImageTimingConfig().listReadyTimeoutMs,
+                getImageTimingConfig().shortPollMs
+            );
+        }
+    }
+
+    async function selectMaterialCards(cards) {
+        for (const item of cards) {
+            click(item.card);
+            await waitFor(
+                () => item.card.className.includes('checked') ? item.card : null,
+                getImageTimingConfig().listReadyTimeoutMs,
+                getImageTimingConfig().shortPollMs
+            );
+        }
+    }
+
+    async function reorderMaterialCards(files) {
+        const dialog = await waitFor(() => {
+            const root = findTopDialogWithText('上传列表') || findTopDialogWithText('素材中心');
+            if (!root) return null;
+            const cards = root.querySelectorAll('div[class*="cardContainer"]');
+            return cards.length ? root : null;
+        }, getImageTimingConfig().listReadyTimeoutMs, getImageTimingConfig().shortPollMs) || await ensureMaterialCenterDialog();
+        let cards = findMaterialCardsInDialog(dialog);
+        if (!cards.length) return;
+
+        const orderedFiles = buildCarouselOrderFiles(files);
+        const expectedCount = isCarouselCustomMode() ? orderedFiles.length : files.length;
+        const settledCards = await waitFor(() => {
+            const currentCards = findMaterialCardsInDialog(dialog);
+            if (!currentCards.length) return null;
+            if (expectedCount > 0 && currentCards.length < expectedCount) return null;
+            return currentCards;
+        }, getImageTimingConfig().listReadyTimeoutMs, getImageTimingConfig().shortPollMs);
+        cards = settledCards || cards;
+        if (!cards.length) return;
+
+        let matchedCards = findMatchedMaterialCards(cards, orderedFiles);
+        if (isCarouselCustomMode() && (!matchedCards.length || matchedCards.length < orderedFiles.length)) {
+            matchedCards = findMatchedMaterialCardsByIndex(cards);
+        }
+
+        if (!matchedCards.length) return;
+
+        await clearSelectedMaterialCards(cards);
+        await selectMaterialCards(matchedCards);
+    }
+
+    async function waitForMaterialUploadInput(timeoutMs = 10000) {
+        const imageText = getImageTextConfig();
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const input = [...document.querySelectorAll('input[type="file"]')].find((el) => {
+                const accept = (el.getAttribute('accept') || '').toLowerCase();
+                const parentText = clean(el.parentElement?.textContent || el.closest('div,section,article,form')?.textContent || '');
+                return parentText.includes(imageText.localUploadText || '本地上传') && accept.includes('.png') && accept.includes('.jpg');
+            });
+            if (input) return input;
+            await wait(getImageTimingConfig().uploadInputPollMs ?? 100);
+        }
+        return null;
+    }
+
+    async function waitForOuterPackagingUploadInput(timeoutMs = 10000) {
+        const imageText = getImageTextConfig();
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            const input = [...document.querySelectorAll('input[type="file"]')].find((el) => {
+                const accept = (el.getAttribute('accept') || '').toLowerCase();
+                const parentText = clean(el.parentElement?.textContent || el.closest('div,section,article,form')?.textContent || '');
+                return parentText.includes(imageText.batchUploadText || '批量上传') && accept.includes('.png') && accept.includes('.jpg');
+            });
+            if (input) return input;
+            await wait(getImageTimingConfig().uploadInputPollMs ?? 100);
+        }
+        return null;
+    }
+
+    async function uploadCarouselImages(images) {
+        await openMaterialCenterFromGoodsMaterial();
+        const fileInput = await waitForMaterialUploadInput(10000);
+        if (!fileInput) throw new Error('未找到素材中心里的本地上传输入框');
+
+        setFiles(fileInput, images);
+        await handleUploadResultDialog();
+        await reorderMaterialCards(images);
+        await clickConfirmInMaterialCenter();
+    }
+
+    async function uploadOuterPackagingLastImage(images) {
+        const imageText = getImageTextConfig();
+        const lastImage = images[images.length - 1];
+        const item = findOuterPackagingItem();
+        if (!item) throw new Error('未找到外包装图片区');
+
+        const trigger = findClickableText(item, [imageText.batchUploadText || '批量上传']);
+        if (!trigger) throw new Error('未找到外包装图片上传按钮');
+
+        click(trigger.closest('button') || trigger);
+        const fileInput = await waitForOuterPackagingUploadInput(getImageTimingConfig().outerUploadInputTimeoutMs);
+        if (!fileInput) throw new Error('未找到外包装图片的本地上传输入框');
+
+        setFiles(fileInput, [lastImage]);
+    }
+
+    async function uploadPreviewLastImage(images) {
+        const imageText = getImageTextConfig();
+        const previewConfig = getPreviewUploadConfig();
+        const previewEntries = findPreviewEntries();
+        if (!previewEntries.length) {
+            const lastImage = images[images.length - 1];
+            const item = findPreviewItem();
+            if (!item) throw new Error('未找到预览图区域');
+
+            const trigger = findUploadTrigger(item) || findClickableText(item, [imageText.materialCenterText || '素材中心', imageText.previewImageText || '预览图']);
+            if (!trigger) throw new Error('未找到预览图素材中心入口');
+
+            click(trigger.closest('button') || trigger);
+            const dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), getImageTimingConfig().dialogTimeoutMs, getImageTimingConfig().shortPollMs);
+            if (!dialog) throw new Error('预览图素材中心没有打开');
+
+            const fileInput = await waitForMaterialUploadInput(getImageTimingConfig().genericTimeoutMs);
+            if (!fileInput) throw new Error('未找到预览图素材中心里的本地上传输入框');
+
+            setFiles(fileInput, [lastImage]);
+            await handleUploadResultDialog();
+            await clickConfirmInMaterialCenter();
+            return;
+        }
+
+        if (previewEntries.length === 1) {
+            const onlyImage = resolveImageByPick(images, previewConfig.singleEntryImage) || images[images.length - 1];
+            const onlyItem = previewEntries[0].item;
+            const trigger = findUploadTrigger(onlyItem) || findClickableText(onlyItem, [imageText.materialCenterText || '素材中心', imageText.previewImageText || '预览图']);
+            if (!trigger) throw new Error('未找到预览图素材中心入口');
+
+            click(trigger.closest('button') || trigger);
+            const dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), getImageTimingConfig().dialogTimeoutMs, getImageTimingConfig().shortPollMs);
+            if (!dialog) throw new Error('预览图素材中心没有打开');
+
+            const fileInput = await waitForMaterialUploadInput(getImageTimingConfig().genericTimeoutMs);
+            if (!fileInput) throw new Error('未找到预览图素材中心里的本地上传输入框');
+
+            setFiles(fileInput, [onlyImage]);
+            await handleUploadResultDialog();
+            await clickConfirmInMaterialCenter();
+            return;
+        }
+
+        const fallbackByOrder = Array.isArray(previewConfig.multiEntryFallbackByOrder)
+            ? previewConfig.multiEntryFallbackByOrder
+            : [];
+
+        for (let i = 0; i < previewEntries.length; i++) {
+            const entry = previewEntries[i];
+            const rule = resolvePreviewRuleForEntry(entry);
+            const fallbackPick = fallbackByOrder[i] || previewConfig.singleEntryImage;
+            const image = resolveImageByPick(images, rule?.image || fallbackPick);
+            if (!image) continue;
+
+            const trigger = findUploadTrigger(entry.item) || findClickableText(entry.item, [imageText.materialCenterText || '素材中心', imageText.previewImageText || '预览图']);
+            if (!trigger) {
+                console.warn(`[Temu助手] 未找到预览图素材中心入口：${entry.rowText}`);
+                continue;
+            }
+
+            click(trigger.closest('button') || trigger);
+            const dialog = await waitFor(() => ensureMaterialCenterDialog().catch(() => null), getImageTimingConfig().dialogTimeoutMs, getImageTimingConfig().shortPollMs);
+            if (!dialog) throw new Error(`预览图素材中心没有打开：${entry.rowText}`);
+
+            const fileInput = await waitForMaterialUploadInput(getImageTimingConfig().genericTimeoutMs);
+            if (!fileInput) throw new Error(`未找到预览图素材中心里的本地上传输入框：${entry.rowText}`);
+
+            setFiles(fileInput, [image]);
+            await handleUploadResultDialog();
+            await clickConfirmInMaterialCenter();
+            await waitFor(() => !findTopDialogWithText(imageText.materialCenterText || '素材中心') && !findTopDialogWithText(imageText.uploadListText || '上传列表'), getImageTimingConfig().listReadyTimeoutMs, getImageTimingConfig().shortPollMs);
+        }
+    }
+
+    async function uploadMaterialAndOuterPackaging(sku) {
+        const images = await getSkuImages(sku);
+        await uploadCarouselImages(images);
+        await Promise.all([
+            uploadOuterPackagingLastImage(images),
+            uploadPreviewLastImage(images)
+        ]);
+    }
+
+    function readSharedSku() {
+        const source = document.getElementById('temu-onekey-source');
+        const raw = clean(source?.value || '');
+        if (!raw) return '';
+        return clean(raw.split(/\s+/)[0] || '');
+    }
+
+    window.__TEMU_UPLOAD_RUN__ = async function (sku) {
+        const finalSku = clean(sku || readSharedSku());
+        if (!finalSku) throw new Error('未找到可用于上传图片的货号');
+        await uploadMaterialAndOuterPackaging(finalSku);
+    };
+    window.__TEMU_UPLOAD_PREPARE__ = prepareRootHandle;
+    window.__TEMU_EXCEL_PICK_NEXT__ = pickNextExcelSourceLine;
 })();
